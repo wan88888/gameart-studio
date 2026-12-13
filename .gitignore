@@ -9,3 +9,6 @@ outputs/
 !.env.example
 .forge/
 AGENTS.md
+
+node_modules/
+studio/dist/

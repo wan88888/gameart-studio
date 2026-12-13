@@ -1,0 +1,142 @@
+"""A grid shared by the art guide, collision, navigation, engine exports and preview."""
+
+from collections import deque
+
+from forge import MAP, run, write
+from PIL import Image, ImageOps
+
+TILE = 64
+COLORS = {"g": "#83b36a", "p": "#e7be82", "b": "#5f5965", "w": "#5d9fd8", "s": "#e7be82", "e": "#e7be82"}
+
+
+def layout(size, cells=""):
+    w, h = (int(i) // TILE for i in size.split("x"))
+    if not cells:
+        cells = "".join(
+            "s"
+            if x == 1 and y == h // 2
+            else "e"
+            if x == w - 2 and y == h // 2
+            else "p"
+            if abs(y - h // 2) < 2
+            else "w"
+            if (x - 0.7 * w) ** 2 + (y - h * 0.23) ** 2 < 6
+            else "b"
+            if x in (3, 4, 5) and y > h - 5
+            else "g"
+            for y in range(h)
+            for x in range(w)
+        )
+    if (
+        not isinstance(cells, str)
+        or len(cells) != w * h
+        or set(cells) - COLORS.keys()
+        or cells.count("s") != 1
+        or cells.count("e") != 1
+    ):
+        raise ValueError("地图尺寸不匹配，或缺少唯一的起点和终点")
+    queue = deque([cells.index("s")])
+    seen = set(queue)
+    while queue:
+        i = queue.popleft()
+        x, y = i % w, i // w
+        for a, b in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            n = b * w + a
+            if 0 <= a < w and 0 <= b < h and n not in seen and cells[n] not in "bw":
+                seen.add(n)
+                queue.append(n)
+    if cells.index("e") not in seen:
+        raise ValueError("起点和终点无法连通，请在障碍或水域中留出通道")
+    return w, h, cells
+
+
+def guide(spec, folder):
+    w, h, cells = layout(spec["size"], spec["cells"])
+    image = Image.new("RGB", (w, h))
+    for n, c in enumerate(cells):
+        image.paste(COLORS[c], (n % w, n // w, n % w + 1, n // w + 1))
+    image.resize((w * TILE, h * TILE), Image.Resampling.NEAREST).save(folder / "layout.png")
+
+
+def repeatable(im, out):
+    # Symmetric quadrants have identical border samples in both directions.
+    im = ImageOps.fit(im, (512, 512), method=Image.Resampling.LANCZOS)
+    half = Image.new("RGBA", (1024, 512))
+    half.paste(im, (0, 0))
+    half.paste(ImageOps.mirror(im), (512, 0))
+    tile = Image.new("RGBA", (1024, 1024))
+    tile.paste(half, (0, 0))
+    tile.paste(ImageOps.flip(half), (0, 512))
+    tile.save(out / "tile.png")
+    review = Image.new("RGBA", (2048, 2048))
+    for x in (0, 1024):
+        for y in (0, 1024):
+            review.paste(tile, (x, y))
+    review.thumbnail((1024, 1024))
+    review.save(out / "repeat-preview.png")
+    write(out / "terrain.json", {"type": "mirror-repeat", "tile": "tile.png", "size": [1024, 1024]})
+    return tile, 1, 1, 1
+
+
+def build(im, spec, out):
+    if spec["view"] == "无缝地形":
+        return repeatable(im, out)
+    if not spec.get("cells"):
+        return im, 1, 1, 1
+    w, h, cells = layout(spec["size"], spec["cells"])
+    board = out / "map"
+    board.mkdir()
+    layers = []
+    for label, chars in [("ground", "g"), ("paths", "pse"), ("water", "w"), ("obstacles", "b")]:
+        if not set(chars).intersection(cells):
+            continue
+        mask = Image.new("L", (w, h))
+        mask.putdata([255 if c in chars else 0 for c in cells])
+        layer = Image.new("RGBA", im.size)
+        layer.paste(im, (0, 0), mask.resize(im.size, Image.Resampling.NEAREST))
+        layer.save(board / (label + ".png"))
+        layers.append({"name": label, "kind": "image", "image": label + ".png"})
+    rects = []
+    for y in range(h):
+        x = 0
+        while x < w:
+            if cells[y * w + x] not in "bw":
+                x += 1
+                continue
+            start = x
+            while x < w and cells[y * w + x] in "bw":
+                x += 1
+            rects.append([start * TILE, y * TILE, (x - start) * TILE, TILE])
+    spawns = []
+    for name, c in [("start", "s"), ("goal", "e")]:
+        i = cells.index(c)
+        spawns.append({"id": name, "x": (i % w) * TILE + 32, "y": (i // w) * TILE + 32})
+    terrain = {
+        "width": w,
+        "height": h,
+        "tileSize": TILE,
+        "cells": cells,
+        "legend": {"g": "ground", "p": "path", "s": "start", "e": "goal", "b": "obstacle", "w": "water"},
+    }
+    write(board / "terrain.json", terrain)
+    draft = {
+        "schema": "generate2dmap.map_bundle.v2",
+        "id": "level",
+        "tile_size": [TILE, TILE],
+        "world": {"width": im.width, "height": im.height, "unit": "px"},
+        "layers": layers,
+        "collision": {"actorRadius": 16, "ySquash": 1.0, "rects": rects},
+        "spawns": spawns[:1],
+        "interactions": [{**spawns[1], "reach": 18}],
+        "art_source": "existing" if spec["mode"] == "map" else "host_image",
+    }
+    plan = write(board / "plan.json", draft)
+    bundle = board / "map-bundle.json"
+    run(MAP, "map_bundle", "hash", "--bundle", plan, "--output", bundle)
+    plan.unlink()
+    run(MAP, "map_bundle", "validate", "--bundle", bundle, "--report", board / "validation.json")
+    run(MAP, "map_nav", "check", "--bundle", bundle, "--output-dir", board / "navigation")
+    run(MAP, "export_tiled", "export", "--bundle", bundle, "--output-dir", out / "tiled")
+    run(MAP, "export_godot", "--bundle", bundle, "--output-dir", out / "godot")
+    run(MAP, "build_scene_preview", "--bundle", bundle, "--output-dir", out / "preview")
+    return im, 1, 1, 1

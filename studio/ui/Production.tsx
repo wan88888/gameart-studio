@@ -1,0 +1,273 @@
+import { useEffect, useState } from 'react'
+import { RefreshCw, Save, Download, RotateCcw, Check, ShieldCheck, LockKeyhole } from 'lucide-react'
+import { type Context, type Job, request, download } from './core'
+
+export const effects = ['sequence', 'fx', 'ai']
+export const effectNames = ['AI 动态序列', '程序化粒子', 'AI 单张特效']
+export const actions = ['待机', '行走', '奔跑', '跳跃', '施法', '受击']
+type Model = { id: string; kind: string; provider: string; label: string; enabled: boolean; reason: string }
+type Defaults = { imageModel: string; videoModel: string; effects: string; fps: number }
+export type Catalog = { codex: boolean; clip: boolean; models: Model[]; defaults: Defaults }
+
+export function Models({ ctx }: { ctx: Context }) {
+  const [state, setState] = useState<Catalog>()
+  const [config, edit] = useState<Defaults>()
+  const [loading, setLoading] = useState(false)
+  const [kind, tab] = useState('image')
+  async function check() {
+    setLoading(true)
+    try {
+      const result = await request<Catalog>('models')
+      setState(result)
+      edit(result.defaults)
+    } catch (e) {
+      ctx.notify((e as Error).message)
+    } finally {
+      setLoading(false)
+    }
+  }
+  useEffect(() => {
+    void check()
+  }, [])
+  async function save() {
+    setLoading(true)
+    try {
+      edit(await request<Defaults>('preferences', config))
+      ctx.notify('已保存，新的生成任务将使用这些设置')
+    } catch (e) {
+      ctx.notify((e as Error).message)
+    } finally {
+      setLoading(false)
+    }
+  }
+  const options = (type: string) =>
+    state?.models
+      .filter((m) => m.kind === type)
+      .map((m) => (
+        <option key={m.id} value={m.id} disabled={!m.enabled}>
+          {m.label}
+          {!m.enabled ? ' · ' + m.reason : ''}
+        </option>
+      ))
+  return (
+    <>
+      <div className="page-head">
+        <h1>模型管理</h1>
+        <button className="btn" disabled={loading} onClick={check}>
+          <RefreshCw className={loading ? 'spin' : ''} />
+          重新检测
+        </button>
+      </div>
+      {state && config && (
+        <div className="split">
+          <div className="panel stack">
+            <h2>默认生成设置</h2>
+            <label>
+              图片模型
+              <select
+                value={config.imageModel}
+                onChange={(e) => edit({ ...config, imageModel: e.target.value })}
+              >
+                {options('image')}
+              </select>
+            </label>
+            <small className={state.codex ? 'done' : 'failed'}>
+              {state.codex
+                ? 'Codex 已通过 ChatGPT 登录，生图使用订阅额度。'
+                : '请先在本机使用 codex login 登录 ChatGPT。'}
+            </small>
+            <label>
+              视频模型
+              <select
+                value={config.videoModel}
+                onChange={(e) => edit({ ...config, videoModel: e.target.value })}
+              >
+                <option value="sprite">不调用视频模型 · 使用图片序列</option>
+                {options('video')}
+              </select>
+            </label>
+            <small>
+              暂无授权的视频模型。
+              {state.clip ? '本机 FFmpeg 可处理已有视频。' : '未检测到 FFmpeg，动画打包需要此工具。'}
+            </small>
+            <label>
+              默认特效方式
+              <select value={config.effects} onChange={(e) => edit({ ...config, effects: e.target.value })}>
+                {effects.map((v, i) => (
+                  <option key={v} value={v}>
+                    {effectNames[i]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Fps value={config.fps} set={(fps) => edit({ ...config, fps })} />
+            <button className="btn primary" disabled={loading || !state.codex} onClick={save}>
+              <Save />
+              保存设置
+            </button>
+          </div>
+          <div className="panel stack">
+            <h2>
+              <ShieldCheck />
+              模型目录
+            </h2>
+            <p>
+              读取项目内的模型清单。仅允许 Codex CLI 生图，付费 API
+              均已禁用，不会自动切换服务。未授权条目只供查阅。
+            </p>
+            <div className="chips">
+              {['image', 'video'].map((key, i) => (
+                <button key={key} className={kind === key ? 'selected' : ''} onClick={() => tab(key)}>
+                  {i ? '视频' : '图片'}模型
+                </button>
+              ))}
+            </div>
+            <div className="model-list">
+              {state.models
+                .filter((m) => m.kind === kind)
+                .map((m) => (
+                  <div key={m.id} className="row">
+                    <div className="grow">
+                      <strong>{m.label}</strong>
+                      <small>
+                        {m.provider} · {m.reason}
+                      </small>
+                    </div>
+                    {m.enabled ? <Check className="done" /> : <LockKeyhole />}
+                  </div>
+                ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+export function Fps({ value, set }: { value: number; set: (v: number) => void }) {
+  return (
+    <label>
+      动画帧率 · {value} FPS
+      <input type="range" min="4" max="24" value={value} onChange={(e) => set(+e.target.value)} />
+    </label>
+  )
+}
+const terrain: Record<string, string> = { g: '地面', p: '道路', w: '水域', b: '障碍', s: '起点', e: '终点' }
+export function defaultGrid(size: string) {
+  const [w, h] = size.split('x').map((s) => +s / 64)
+  return Array.from({ length: w * h }, (_, i) => {
+    const x = i % w,
+      y = Math.floor(i / w)
+    if (y === h / 2 && x === 1) return 's'
+    if (y === h / 2 && x === w - 2) return 'e'
+    if (Math.abs(y - h / 2) < 2) return 'p'
+    if ((x - w * 0.7) ** 2 + (y - h * 0.23) ** 2 < 6) return 'w'
+    if (x >= 3 && x <= 5 && y > h - 5) return 'b'
+    return 'g'
+  }).join('')
+}
+export function Board({
+  size,
+  cells,
+  onChange,
+  background,
+}: {
+  size: string
+  cells: string
+  onChange: (v: string) => void
+  background: string
+}) {
+  const [paint, setPaint] = useState('b')
+  const [w, h] = size.split('x').map((s) => +s / 64)
+  function draw(i: number) {
+    if (cells[i] === paint || 'se'.includes(cells[i])) return
+    const next = Array.from(cells)
+    if ('se'.includes(paint)) next[cells.indexOf(paint)] = 'p'
+    next[i] = paint
+    onChange(next.join(''))
+  }
+  return (
+    <div className="panel stack">
+      <div className="row between">
+        <h3>
+          地形与碰撞 · {w} × {h}
+        </h3>
+        <button className="link" onClick={() => onChange(defaultGrid(size))}>
+          <RotateCcw />
+          重置
+        </button>
+      </div>
+      <div className="chips paint">
+        {Object.entries(terrain).map(([c, label]) => (
+          <button key={c} onClick={() => setPaint(c)} className={paint === c ? 'selected' : ''}>
+            <i className={'tile ' + c} />
+            {label}
+          </button>
+        ))}
+      </div>
+      <div
+        className={'board ' + (background ? 'overlay' : '')}
+        style={{
+          aspectRatio: w + '/' + h,
+          maxWidth: (540 * w) / h,
+          gridTemplateRows: 'repeat(' + h + ',minmax(0,1fr))',
+          gridTemplateColumns: 'repeat(' + w + ',1fr)',
+          backgroundImage: background ? 'url(' + background + ')' : undefined,
+        }}
+      >
+        {Array.from(cells).map((c, i) => (
+          <button
+            key={i}
+            className={'tile ' + c}
+            title={terrain[c] + ' ' + ((i % w) + 1) + ',' + (Math.floor(i / w) + 1)}
+            onPointerDown={(e) => {
+              e.preventDefault()
+              draw(i)
+            }}
+            onPointerEnter={(e) => {
+              if (e.buttons === 1 && !'se'.includes(paint)) draw(i)
+            }}
+            onClick={(e) => {
+              if (e.detail === 0) draw(i)
+            }}
+          >
+            {c === 's' ? '起' : c === 'e' ? '终' : ''}
+          </button>
+        ))}
+      </div>
+      <small>
+        选中笔刷后点击或拖动绘制。水域和障碍会阻挡移动，起点与终点之间需保留通路。每格 64
+        像素，导出前自动校验导航。
+      </small>
+    </div>
+  )
+}
+export function Bundle({ job, ctx }: { job: Job; ctx: Context }) {
+  const set = ctx.jobs.filter((j) => j.batch === job.batch)
+  const group = !!job.batch && set.every((j) => j.status === 'done' && j.packaged)
+  return (
+    <div className="row wrap">
+      {job.packaged ? (
+        <button className="btn" onClick={() => download('/api/bundle/' + job.id, job.name + '.zip')}>
+          <Download />
+          资源包
+        </button>
+      ) : null}
+      {group && (
+        <button
+          className="btn"
+          onClick={() =>
+            download('/api/collection/' + job.batch, '整套素材-' + job.batch.slice(0, 6) + '.zip')
+          }
+        >
+          <Download />
+          下载整套
+        </button>
+      )}
+      {job.packaged && job.cells ? (
+        <button className="btn" onClick={() => window.open('/api/preview/' + job.id, '_blank', 'noopener')}>
+          试玩地图
+        </button>
+      ) : null}
+    </div>
+  )
+}

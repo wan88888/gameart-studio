@@ -1,0 +1,26 @@
+{
+  "name": "sprite-forge-studio",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "start": "npm run build && npm run serve",
+    "serve": "bash studio/serve.sh",
+    "dev": "vite --host 127.0.0.1",
+    "test": "\"$HOME/.codex/venvs/agent-sprite-forge/bin/forge-python\" -m unittest discover -s studio -p 'test_*.py'",
+    "test:browser": "npm run build && playwright test"
+  },
+  "dependencies": {
+    "lucide-react": "^1.91.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

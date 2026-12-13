@@ -1,5 +1,7 @@
 # Agent Sprite Forge
 
+[打开中文网页工作台说明](./studio/README.md) · macOS 用户可双击项目根目录的「启动美术工作台.command」。
+
 语言：[English](./README.md) | [繁體中文](./README.zh-TW.md) | [简体中文](./README.zh-CN.md) | [日本語](./README.ja.md) | [한국어](./README.ko.md)
 
 <p align="center">

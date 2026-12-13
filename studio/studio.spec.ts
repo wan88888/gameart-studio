@@ -1,0 +1,146 @@
+import { test, expect } from '@playwright/test'
+
+test('工作台、创作入口及参考图', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.locator('.creator')).toHaveCount(6)
+  await expect(page.locator('.tools button')).toHaveCount(3)
+  await page.getByText('开始创作').click()
+  await page.locator('dialog').getByText('角色生成').click()
+  await page.getByText('填入示例').click()
+  await expect(page.locator('textarea')).toHaveValue(/精灵/)
+  await page.getByText('从素材库选择').click()
+  await page.locator('dialog .asset').first().locator('.cover').click()
+  await expect(page.locator('.upload img')).toBeVisible()
+  await page.locator('nav').getByText('批量生成').click()
+  await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(6)
+})
+
+test('搜索、收藏和保存版本', async ({ page }) => {
+  await page.goto('/')
+  await page.getByLabel('搜索素材').fill('生命药水')
+  await expect(page.locator('.asset')).toHaveCount(1)
+  await page.getByRole('button', { name: '收藏', exact: true }).click()
+  await expect(page.locator('.heart.liked')).toBeVisible()
+  await page.locator('.cover').click()
+  await page.locator('dialog').getByText('图片后处理').click()
+  await page.getByText('应用处理').click()
+  await page.getByText('保存新版本').click()
+  await expect(page).toHaveURL(/#library$/)
+  await page.reload()
+  await page.getByText('我的收藏').click()
+  await page.locator('.cover').first().click()
+  await expect(page.locator('dialog select option')).toHaveCount(2)
+  await page.locator('dialog select').selectOption({ index: 1 })
+  await expect(page.locator('dialog')).toContainText('示例素材')
+})
+
+test('图集网格与动画导出', async ({ page }) => {
+  await page.goto('/#sheet')
+  await page.locator('input[type=file]').setInputFiles('src/kingdomrush-hud-icons.png')
+  await expect(page.getByLabel('列数')).toHaveValue('5')
+  const zip = page.waitForEvent('download')
+  await page.getByText('切图打包').click()
+  expect((await zip).suggestedFilename()).toMatch(/\.zip$/)
+  await page.getByText('合并图片').click()
+  await page
+    .locator('input[type=file]')
+    .setInputFiles(['studio/public/art/character.webp', 'studio/public/art/item.webp'])
+  await expect(page.getByLabel('有效帧数')).toHaveValue('2')
+  await page.locator('nav').getByText('动画预览').click()
+  await page.getByText('使用示例素材').click()
+  await page.getByLabel('暂停').click()
+  await page.getByLabel('下一帧').click()
+  await expect(page.locator('.controls')).toContainText('/ 6')
+  const gif = page.waitForEvent('download')
+  await page.getByText('导出 GIF').click()
+  expect((await gif).suggestedFilename()).toMatch(/\.gif$/)
+  await page.locator('input[type=file]').setInputFiles('src/video2dsprite-ryo/run-6s.mp4')
+  await expect(page.getByLabel('有效帧数')).toHaveValue('36')
+})
+
+test('窄屏无横向溢出', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.goto('/')
+  await expect(page.locator('aside')).not.toBeVisible()
+  for (const route of [
+    'home',
+    'library',
+    'queue',
+    'character',
+    'animation',
+    'item',
+    'scene',
+    'effect',
+    'ui',
+    'sheet',
+    'preview',
+    'process',
+    'batch',
+    'models',
+  ]) {
+    await page.goto('/#' + route)
+    await page.waitForTimeout(150)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), route).toBeLessThanOrEqual(375)
+  }
+})
+
+test('模型选择、禁用校验与配置持久化', async ({ page, request }) => {
+  await page.goto('/#models')
+  await expect(page.getByLabel('图片模型')).toHaveValue('codex-image_gen')
+  await expect(page.getByLabel('视频模型')).toHaveValue('sprite')
+  expect(await page.locator('select').nth(1).locator('option:disabled').count()).toBeGreaterThan(1)
+  const result = await request.post('/api/preferences', {
+    data: { imageModel: 'codex-image_gen', videoModel: 'unauthorized' },
+  })
+  expect(result.status()).toBe(400)
+  await page.getByLabel('默认特效方式').selectOption('fx')
+  await page.getByText('保存设置').click()
+  await expect(page.getByRole('status')).toBeVisible()
+  await page.reload()
+  await expect(page.getByLabel('默认特效方式')).toHaveValue('fx')
+  await page.locator('nav').getByText('特效生成').click()
+  await expect(page.getByLabel('特效方式')).toHaveValue('fx')
+  await page.getByLabel('素材类型').selectOption('魔法特效')
+  await page.getByText('开始生成').click()
+  await expect(page.getByText('查看素材').first()).toBeVisible({ timeout: 20000 })
+  await page.getByText('查看素材').first().click()
+  await expect(page.locator('dialog')).toContainText('12 帧')
+  const download = page.waitForEvent('download')
+  await page.locator('dialog').getByText('资源包').click()
+  expect((await download).suggestedFilename()).toMatch(/zip$/)
+})
+
+test('编辑底图并验证地图在浏览器里的路线', async ({ page }) => {
+  await page.goto('/#scene')
+  await page.getByLabel('场景类型').selectOption('俯视地图')
+  await page.getByText('使用已有底图').click()
+  await page.locator('input[type=file]').setInputFiles('src/forest-shrine-base.png')
+  await page.getByText('水域', { exact: true }).click()
+  await page.locator('.board button').nth(75).click()
+  await expect(page.locator('.board button').nth(75)).toHaveClass(/tile w/)
+  await page.getByText('构建地图资源').click()
+  const play = page.getByText('试玩地图').first()
+  await expect(play).toBeVisible({ timeout: 20000 })
+  const popup = page.waitForEvent('popup')
+  await play.click()
+  const preview = await popup
+  await preview.waitForFunction(() => window['__scene']?.ready, null, { timeout: 6500 })
+  const routes = await preview.evaluate(() => window['__scene'].traverseAll())
+  expect(routes.ok).toBeTruthy()
+  expect(routes.results.length).toBeGreaterThan(0)
+  expect(routes.results.every((r) => r.ok)).toBeTruthy()
+})
+
+test('批量生成提交同批角色、地图和多个动作', async ({ page }) => {
+  await page.goto('/#batch')
+  await page.getByText('填入示例').click()
+  await page.getByRole('button', { name: '奔跑', exact: true }).click()
+  const payload = page.waitForRequest((r) => r.url().endsWith('/api/generate'))
+  // Inspect the real UI payload without starting provider work.
+  await page.route('**/api/generate', (r) => r.fulfill({ json: { ids: [] } }))
+  await page.getByRole('button', { name: '批量生成 · 7' }).click()
+  const data = (await payload).postDataJSON()
+  expect(data.items.filter((i) => i.kind === 'animation').map((i) => i.action)).toEqual(['待机', '奔跑'])
+  expect(data.items.find((i) => i.kind === 'scene').cells).toHaveLength(384)
+  expect(data.items.find((i) => i.kind === 'character')).toBeTruthy()
+})

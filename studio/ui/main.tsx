@@ -1,0 +1,480 @@
+import { useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  BookOpen,
+  ChevronDown,
+  ChevronRight,
+  CircleHelp,
+  FolderOpen,
+  Heart,
+  ImagePlus,
+  Layers,
+  Menu,
+  PanelLeft,
+  Plus,
+  Search,
+  Settings2,
+  X,
+} from 'lucide-react'
+import {
+  type Asset,
+  type Context,
+  type Job,
+  Dialog,
+  Upload,
+  Creators,
+  DownloadButton,
+  Gallery,
+  Home,
+  pages,
+  basic,
+  modules,
+  tools,
+  batch,
+  models,
+  latest,
+  kinds,
+  file,
+  clock,
+  dataURL,
+  request,
+} from './core'
+import { Bundle, Models } from './Production'
+import { Generate, Queue } from './Generate'
+import { Tools } from './Tools'
+import './style.css'
+
+function Library({ ctx, query, importFile }: { ctx: Context; query: string; importFile: () => void }) {
+  const [kind, setKind] = useState('')
+  const [star, setStar] = useState(false)
+  const items = latest(ctx.assets).filter(
+    (a) =>
+      (!kind || a.kind === kind) &&
+      (!star || a.star) &&
+      [a.name, kinds[a.kind], a.prompt].join(' ').toLowerCase().includes(query.toLowerCase().trim()),
+  )
+  return (
+    <>
+      <div className="page-head">
+        <h1>素材库</h1>
+        <div className="row">
+          <button className={'btn ' + (star ? 'selected' : '')} onClick={() => setStar(!star)}>
+            <Heart />
+            我的收藏
+          </button>
+          <button className="btn primary" onClick={importFile}>
+            <Plus />
+            导入素材
+          </button>
+        </div>
+      </div>
+      <div className="chips">
+        {['', ...Object.keys(kinds)].map((v) => (
+          <button key={v} className={kind === v ? 'selected' : ''} onClick={() => setKind(v)}>
+            {kinds[v] || '全部'}
+          </button>
+        ))}
+      </div>
+      <section>
+        <Gallery items={items} ctx={ctx} />
+      </section>
+    </>
+  )
+}
+function Details({ ctx, a, close }: { ctx: Context; a: Asset; close: () => void }) {
+  const versions = ctx.assets.filter((x) => x.family === a.family)
+  const job = ctx.jobs.find((j) => j.asset === a.id)
+  return (
+    <Dialog wide title={a.name} close={close}>
+      <div className="details">
+        <div className="checked">
+          <img src={file(a)} alt={a.name} />
+        </div>
+        <div className="stack">
+          <div className="row between">
+            <h3>
+              {kinds[a.kind]} · {a.width} × {a.height}
+            </h3>
+            <button
+              aria-label="收藏"
+              className={'icon ' + (a.star ? 'liked' : '')}
+              onClick={() => ctx.star(a)}
+            >
+              <Heart fill={a.star ? 'currentColor' : 'none'} />
+            </button>
+          </div>
+          <small>
+            {a.source === 'sample'
+              ? '示例素材'
+              : a.source === 'codex-cli'
+                ? 'Codex · image_gen'
+                : a.source === 'code'
+                  ? '程序化绘制'
+                  : a.source === 'video'
+                    ? '本地视频'
+                    : '本地素材'}
+            {a.count > 1 ? ' · ' + a.count + ' 帧' : ''}
+          </small>
+          {job && <Bundle ctx={ctx} job={job} />}
+          {a.kind === 'scene' && (
+            <button className="btn" onClick={() => ctx.go('scene', a)}>
+              编辑地形与碰撞
+            </button>
+          )}
+          {a.prompt && <p className="prompt">{a.prompt}</p>}
+          <label>
+            版本记录
+            <select
+              value={a.id}
+              onChange={(e) => ctx.inspect(versions.find((i) => i.id === e.target.value)!)}
+            >
+              {versions.map((v) => (
+                <option value={v.id} key={v.id}>
+                  V{v.version} · {clock(v.created)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="row wrap">
+            <DownloadButton name={a.name + '-v' + a.version + '.png'} href={file(a)} />
+            <button className="btn" onClick={() => ctx.go('process', a)}>
+              图片后处理
+            </button>
+            <button className="btn" onClick={() => ctx.go('sheet', a)}>
+              切分图集
+            </button>
+            <button className="btn" onClick={() => ctx.go('character', a)}>
+              作为参考图
+            </button>
+          </div>
+          <button className="btn primary" onClick={() => ctx.go(a.count > 1 ? 'preview' : 'animation', a)}>
+            {a.count > 1 ? '预览动画' : '生成动画'}
+            <ChevronRight />
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+function Import({ ctx, close }: { ctx: Context; close: () => void }) {
+  const [name, setName] = useState(''),
+    [kind, setKind] = useState('image'),
+    [src, setSource] = useState('')
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState('')
+  const save = async () => {
+    setBusy(true)
+    try {
+      await request('save', { source: src, name, kind })
+      await ctx.refresh()
+      close()
+      ctx.notify('素材已保存')
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog title="导入素材" close={close}>
+      <div className="stack">
+        <Upload
+          label={src ? '更换图片' : '上传 PNG、JPG 或 WebP'}
+          preview={src}
+          pick={async (files) => {
+            try {
+              setError('')
+              setSource(await dataURL(files[0]))
+              setName(files[0].name.replace(/\.[^.]+$/, ''))
+            } catch (e) {
+              setError((e as Error).message)
+            }
+          }}
+        />
+        <label>
+          素材名称
+          <input value={name} maxLength={64} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label>
+          类型
+          <select value={kind} onChange={(e) => setKind(e.target.value)}>
+            {Object.entries(kinds).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </label>
+        {error && (
+          <small role="alert" className="error">
+            {error}
+          </small>
+        )}
+        <button className="btn primary" onClick={save} disabled={!src || busy}>
+          保存到素材库
+        </button>
+      </div>
+    </Dialog>
+  )
+}
+
+const current = () => pages.find((p) => p.id === location.hash.slice(1))?.id || 'home'
+function App() {
+  const [page, setPage] = useState(current)
+  const [mini, collapse] = useState(false),
+    [mobile, showMenu] = useState(false)
+  const [query, search] = useState('')
+  const [modal, open] = useState('')
+  const [detail, setDetail] = useState('')
+  const [input, setInput] = useState<Asset>()
+  const [toast, message] = useState('')
+  const [state, update] = useState<{ assets: Asset[]; jobs: Job[] }>({ assets: [], jobs: [] })
+  const searchRef = useRef<HTMLInputElement>(null)
+  const timer = useRef<number>(0)
+  function notify(msg: string) {
+    message(msg)
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => message(''), 4000)
+  }
+  async function refresh() {
+    try {
+      update(await request('state'))
+    } catch {
+      notify('无法连接本地服务，请确认工作台已启动')
+    }
+  }
+  useEffect(() => {
+    void refresh()
+    const onNav = () => {
+      setPage(current())
+      setInput(undefined)
+      open('')
+      search('')
+      showMenu(false)
+      window.scrollTo(0, 0)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        searchRef.current?.focus()
+      }
+      if (e.key === 'Escape') showMenu(false)
+    }
+    window.addEventListener('popstate', onNav)
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('focus', refresh)
+    return () => {
+      window.removeEventListener('popstate', onNav)
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [])
+  const active = state.jobs.filter((j) => ['queued', 'running'].includes(j.status)).length
+  useEffect(() => {
+    const id = setInterval(refresh, active ? 2500 : 20000)
+    return () => clearInterval(id)
+  }, [active])
+  function go(id: string, a?: Asset) {
+    if (page !== id) history.pushState(null, '', '#' + id)
+    setPage(id)
+    open('')
+    setInput(a)
+    showMenu(false)
+    search('')
+    window.scrollTo(0, 0)
+  }
+  const ctx: Context = {
+    ...state,
+    go,
+    notify,
+    refresh,
+    input,
+    inspect: (a) => {
+      setDetail(a.id)
+      open('detail')
+    },
+    star: async (a) => {
+      try {
+        await request('star', { family: a.family })
+        await refresh()
+      } catch (e) {
+        notify((e as Error).message)
+      }
+    },
+  }
+  const nav = (items: typeof pages) =>
+    items.map((p) => (
+      <button
+        key={p.id}
+        className={page === p.id ? 'active' : ''}
+        aria-current={page === p.id ? 'page' : undefined}
+        title={p.label}
+        onClick={() => go(p.id)}
+      >
+        <p.icon />
+        <span>{p.label}</span>
+        {p.id === 'queue' && active > 0 && <b>{active}</b>}
+      </button>
+    ))
+  const close = () => open('')
+  const selected = state.assets.find((a) => a.id === detail)
+  const label = pages.find((p) => p.id === page)!.label
+  return (
+    <div className={'app ' + (mini ? 'mini ' : '') + (mobile ? 'mobile' : '')}>
+      {mobile && <button className="scrim" aria-label="关闭侧栏" onClick={() => showMenu(false)} />}
+      <aside>
+        <button className="brand" onClick={() => go('home')} title="Sprite Forge">
+          <img src="/fox.svg" alt="" /> <span>Sprite Forge</span>
+        </button>
+        <nav>
+          {nav(basic)}
+          <h4>AI 创作</h4>
+          {nav(modules)}
+          <h4>工具箱</h4>
+          {nav([...tools, batch])}
+        </nav>
+        <footer>
+          {nav([models])}
+          <button onClick={() => open('help')}>
+            <BookOpen />
+            <span>使用指南</span>
+          </button>
+        </footer>
+      </aside>
+      <div className="workspace">
+        <header>
+          <div className="row breadcrumbs">
+            <button className="icon desktop" aria-label="收起或展开侧栏" onClick={() => collapse(!mini)}>
+              <PanelLeft />
+            </button>
+            <button className="icon hamburger" aria-label="菜单" onClick={() => showMenu(true)}>
+              <Menu />
+            </button>
+            <em />
+            <button onClick={() => go('home')} className={page === 'home' ? 'here' : ''}>
+              工作台
+            </button>
+            {page !== 'home' && (
+              <>
+                <ChevronRight />
+                <strong>{label}</strong>
+              </>
+            )}
+          </div>
+          <div className="row actions">
+            <div className="search">
+              <Search />
+              <input
+                aria-label="搜索素材"
+                ref={searchRef}
+                value={query}
+                placeholder="搜索素材..."
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && page !== 'library') go('library')
+                }}
+                onChange={(e) => {
+                  if (page !== 'library') go('library')
+                  search(e.target.value)
+                }}
+              />
+              {query ? (
+                <button aria-label="清空搜索" onClick={() => search('')}>
+                  <X />
+                </button>
+              ) : (
+                <kbd>⌘ K</kbd>
+              )}
+            </div>
+            <button className="icon help" aria-label="帮助" onClick={() => open('help')}>
+              <CircleHelp />
+            </button>
+            <em />
+            <button className="avatar" aria-label="本地工作区" onClick={() => open('profile')}>
+              <img src="/art/sample-0.webp" alt="" />
+              <ChevronDown />
+            </button>
+          </div>
+        </header>
+        <main key={page}>
+          {page === 'home' ? (
+            <Home ctx={ctx} create={() => open('create')} />
+          ) : page === 'library' ? (
+            <Library ctx={ctx} query={query} importFile={() => open('import')} />
+          ) : page === 'queue' ? (
+            <Queue ctx={ctx} />
+          ) : page === 'models' ? (
+            <Models ctx={ctx} />
+          ) : tools.some((t) => t.id === page) ? (
+            <Tools ctx={ctx} page={page} />
+          ) : (
+            <Generate ctx={ctx} page={page} />
+          )}
+        </main>
+      </div>
+      {modal === 'create' && (
+        <Dialog wide title="选择创作类型" close={close}>
+          <Creators go={go} />
+        </Dialog>
+      )}
+      {modal === 'import' && <Import ctx={ctx} close={close} />}
+      {modal === 'detail' && selected && <Details ctx={ctx} a={selected} close={close} />}
+      {modal === 'profile' && (
+        <Dialog title="本地工作区" close={close}>
+          <div className="stack">
+            <p>
+              本机共 {latest(state.assets).length} 份素材，{active}{' '}
+              个生成任务正在进行。素材和历史版本保存在项目的 outputs/workbench 目录。
+            </p>
+            <button className="btn" onClick={() => go('library')}>
+              <FolderOpen />
+              打开素材库
+            </button>
+            <button className="btn" onClick={() => go('models')}>
+              <Settings2 />
+              模型管理
+            </button>
+          </div>
+        </Dialog>
+      )}
+      {modal === 'help' && (
+        <Dialog title="使用指南" close={close}>
+          <div className="stack help-content">
+            <h3>
+              <ImagePlus />
+              创建素材
+            </h3>
+            <p>
+              选择创作类型，输入描述或上传参考图。生图使用本机登录的 ChatGPT
+              订阅额度。可在任务队列查看进度，完成后自动保存。
+            </p>
+            <h3>
+              <Layers />
+              制作动画
+            </h3>
+            <p>
+              从素材库打开角色，点击“生成动画”并勾选动作。已有图集、GIF
+              和视频可以直接导入动画预览，设置行列数和帧率。
+            </p>
+            <h3>
+              <FolderOpen />
+              管理与导出
+            </h3>
+            <p>
+              点击素材查看原图、下载或进入图片后处理。保存新版本后，可在详情页切换历史版本。使用 Sprite Sheet
+              导出 PNG 序列与 JSON。
+            </p>
+            <button className="btn primary" onClick={() => open('create')}>
+              开始创作
+            </button>
+          </div>
+        </Dialog>
+      )}
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+        </div>
+      )}
+    </div>
+  )
+}
+createRoot(document.getElementById('root')!).render(<App />)

@@ -1,5 +1,7 @@
 # Agent Sprite Forge
 
+[Sprite Forge Studio](./studio/README.md) is a local Chinese-language web workspace for generating, processing and organizing game art.
+
 Languages: [English](./README.md) | [繁體中文](./README.zh-TW.md) | [简体中文](./README.zh-CN.md) | [日本語](./README.ja.md) | [한국어](./README.ko.md)
 
 <p align="center">
