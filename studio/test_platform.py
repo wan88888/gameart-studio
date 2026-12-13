@@ -22,6 +22,7 @@ def sandbox(test):
                 "STUDIO_DATABASE_URL": "",
                 "STUDIO_REDIS_URL": "",
                 "STUDIO_S3_BUCKET": "",
+                "STUDIO_PLAYMIX_CALLBACK": "",
                 "STUDIO_HOSTS": "",
             },
         )
@@ -78,6 +79,18 @@ class PlatformTests(unittest.TestCase):
             user.headers.pop("Authorization")
             user.post("/api/login", json=account)
             self.assertEqual(user.post("/api/projects", json={"name": "新项目"}).status_code, 200)
+            config = {"key": "test-only-key", "remaining": 2}
+            self.assertEqual(user.post("/api/providers/xai", json=config).status_code, 403)
+            self.assertEqual(self.api.post("/api/providers/xai", json=config).status_code, 200)
+            model = "xai/grok-imagine-image"
+            body = {
+                "items": [{"kind": "ui", "imageModel": model, "prompt": "test", "size": "1024x1024"}],
+                "paidModels": [model],
+            }
+            self.assertEqual(user.post("/api/generate", json=body).status_code, 400)
+            self.api.post("/api/providers/xai", json={**config, "editors": True})
+            self.assertEqual(user.post("/api/generate", json=body).status_code, 200)
+            self.assertNotIn(config["key"], user.get("/api/models").text)
             self.assertEqual(user.get("/api/users").status_code, 403)
             user.post("/api/logout", json={})
             self.assertEqual(user.get("/api/state").status_code, 401)

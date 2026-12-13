@@ -1,3 +1,9 @@
+import type { Draft } from './catalog'
+import { Templates } from './Templates'
+import { Spreadsheet } from './Spreadsheet'
+import { Stage } from './Stage'
+import { ReviewDesk, AssetFeedback } from './ReviewDesk'
+import { PlayMix } from './PlayMix'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -25,6 +31,7 @@ import {
   Gallery,
   Home,
   pages,
+  productionPages,
   basic,
   modules,
   tools,
@@ -40,10 +47,10 @@ import {
 import { Bundle, Models } from './Production'
 import { Generate, Queue } from './Generate'
 import { Tools } from './Tools'
-import { ProductionReview } from './Review'
 import './style.css'
+import './production.css'
 import { Gate, WorkspaceDialog, type Workspace, type Actor } from './Workspace'
-import { activeProject } from './core'
+import { activeProject, api } from './core'
 
 function Library({ ctx, query, importFile }: { ctx: Context; query: string; importFile: () => void }) {
   const [kind, setKind] = useState('')
@@ -112,15 +119,28 @@ function Details({ ctx, a, close }: { ctx: Context; a: Asset; close: () => void 
                 ? 'Codex · image_gen'
                 : a.source === 'code'
                   ? '程序化绘制'
-                  : a.source === 'video'
-                    ? '本地视频'
-                    : '本地素材'}
+                  : a.source.startsWith('api:')
+                    ? job?.model || a.source
+                    : a.source === 'video'
+                      ? '本地视频'
+                      : '本地素材'}
             {a.count > 1 ? ' · ' + a.count + ' 帧' : ''}
           </small>
-          {job && <Bundle ctx={ctx} job={job} />}
-          {!!job?.packaged && (
-            <ProductionReview readonly={ctx.role === 'viewer'} key={job.id} job={job} refresh={ctx.refresh} />
+          {job?.mode === 'i2v' && (
+            <>
+              <video
+                controls
+                muted
+                playsInline
+                preload="metadata"
+                className="generated-video"
+                src={api('video/' + job.id)}
+              />
+              <DownloadButton name={a.name + '.mp4'} href={api('video/' + job.id)} />
+            </>
           )}
+          {job && <Bundle ctx={ctx} job={job} />}
+          <AssetFeedback key={a.id} ctx={ctx} asset={a} job={job} />
           {a.kind === 'scene' && (
             <button className="btn" onClick={() => ctx.go('scene', a)}>
               编辑地形与碰撞
@@ -251,8 +271,12 @@ function App({ user }: { user: Actor }) {
   const [modal, open] = useState('')
   const [detail, setDetail] = useState('')
   const [input, setInput] = useState<Asset>()
+  const [draft, setDraft] = useState<Draft>()
   const [toast, message] = useState('')
   const [state, update] = useState<Workspace>({
+    feedback: {},
+    presets: [],
+    members: [],
     assets: [],
     jobs: [],
     trash: [],
@@ -282,6 +306,7 @@ function App({ user }: { user: Actor }) {
     const onNav = () => {
       setPage(current())
       setInput(undefined)
+      setDraft(undefined)
       open('')
       search('')
       showMenu(false)
@@ -303,6 +328,13 @@ function App({ user }: { user: Actor }) {
       window.removeEventListener('focus', refresh)
     }
   }, [])
+  useEffect(() => {
+    document.querySelector('nav [aria-current="page"]')?.scrollIntoView({ block: 'nearest' })
+  }, [page])
+  const assigned = state.assets.filter((a) => {
+    const e = state.feedback[a.id]?.at(-1)
+    return e?.assignee === user.name && e.verdict === 'submitted'
+  }).length
   const active = state.jobs.filter((j) => ['queued', 'running'].includes(j.status)).length
   useEffect(() => {
     let live = true,
@@ -342,6 +374,7 @@ function App({ user }: { user: Actor }) {
     setPage(id)
     open('')
     setInput(a)
+    setDraft(undefined)
     showMenu(false)
     search('')
     window.scrollTo(0, 0)
@@ -349,6 +382,12 @@ function App({ user }: { user: Actor }) {
   const ctx: Context = {
     ...state,
     role: user.role,
+    username: user.name,
+    draft,
+    launch: (id, d) => {
+      go(id)
+      setDraft(d)
+    },
     go,
     notify,
     refresh,
@@ -378,6 +417,7 @@ function App({ user }: { user: Actor }) {
         <p.icon />
         <span>{p.label}</span>
         {p.id === 'queue' && active > 0 && <b>{active}</b>}
+        {p.id === 'review' && assigned > 0 && <b>{assigned}</b>}
       </button>
     ))
   const close = () => open('')
@@ -396,6 +436,8 @@ function App({ user }: { user: Actor }) {
           {nav(modules)}
           <h4>工具箱</h4>
           {nav([...tools, batch])}
+          <h4>团队生产</h4>
+          {nav(productionPages)}
         </nav>
         <footer>
           {nav([models])}
@@ -472,12 +514,22 @@ function App({ user }: { user: Actor }) {
             <Library ctx={ctx} query={query} importFile={() => open('import')} />
           ) : page === 'queue' ? (
             <Queue ctx={ctx} />
+          ) : page === 'templates' || page === 'flows' ? (
+            <Templates ctx={ctx} flow={page === 'flows'} />
+          ) : page === 'spreadsheet' ? (
+            <Spreadsheet ctx={ctx} />
+          ) : page === 'stage' ? (
+            <Stage ctx={ctx} />
+          ) : page === 'review' ? (
+            <ReviewDesk ctx={ctx} />
+          ) : page === 'playmix' ? (
+            <PlayMix ctx={ctx} />
           ) : page === 'models' ? (
             <Models ctx={ctx} />
           ) : tools.some((t) => t.id === page) ? (
             <Tools ctx={ctx} page={page} />
           ) : (
-            <Generate ctx={ctx} page={page} />
+            <Generate key={draft?.revisionOf || 'create'} ctx={ctx} page={page} />
           )}
         </main>
       </div>
@@ -499,8 +551,8 @@ function App({ user }: { user: Actor }) {
               创建素材
             </h3>
             <p>
-              选择创作类型，输入描述或上传参考图。生图使用本机登录的 ChatGPT
-              订阅额度。可在任务队列查看进度，完成后自动保存。
+              选择创作类型，输入描述或上传参考图。默认通过本机 ChatGPT 登录使用
+              Codex。付费模型需在模型管理中配置并在每次提交时确认。可在任务队列查看进度，完成后自动保存。
             </p>
             <h3>
               <Layers />

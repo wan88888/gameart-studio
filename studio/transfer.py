@@ -14,7 +14,18 @@ def transfer(root):
         raise ValueError("请设置目标 PostgreSQL 的 STUDIO_DATABASE_URL")
     source = database.engine(f"sqlite:///{sqlite}")
     database.migrate(root)
-    tables = [database.projects, database.assets, database.jobs, database.preferences, database.users]
+    tables = [
+        database.projects,
+        database.assets,
+        database.jobs,
+        database.preferences,
+        database.users,
+        database.providers,
+        database.presets,
+        database.reviews,
+        database.mix_keys,
+        database.deliveries,
+    ]
     with source.connect() as src, target.begin() as dest:
         version = dest.exec_driver_sql("select version_num from alembic_version").scalar_one()
         if src.exec_driver_sql("select version_num from alembic_version").scalar_one() != version:

@@ -12,14 +12,29 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
 import access
+import assembly
 import forge
 import jobs as orders
 import media
+import playmix
+import production
+import providers
 import server
 import storage
 import uvicorn
 from contracts import JobStatus, LoginResponse, SaveAsset, Submission
-from database import assets, jobs, projects, sessions, updates, users
+from database import (
+    assets,
+    deliveries,
+    jobs,
+    mix_keys,
+    presets,
+    projects,
+    reviews,
+    sessions,
+    updates,
+    users,
+)
 from fastapi import (
     Depends,
     FastAPI,
@@ -58,6 +73,8 @@ async def lifespan(app):
         stop = threading.Event()
         thread = threading.Thread(target=server.work, args=(stop,), daemon=True)
         thread.start()
+        if playmix.callback():
+            threading.Thread(target=playmix.serve, args=(server.db, server.DATA, stop), daemon=True).start()
         server.READY.set()
     try:
         yield
@@ -162,6 +179,8 @@ async def invalid(request, exc):
 
 
 def actor(request: Request, auth: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
+    if auth and not access.team():
+        raise HTTPException(401, "本机工作区不接受访问令牌")
     token = auth.credentials if auth else request.cookies.get(cookie, "")
     request.state.token = token
     with server.db() as conn:
@@ -291,6 +310,16 @@ def job_info(row):
         },
         "verdict": json.loads(row["review"] or "{}").get("verdict"),
         "packaged": int(bool(row["product"])),
+        "model": providers.active(spec),
+        "paid": bool(providers.paid(spec)),
+        "brief": spec.get("production", {}).get("brief", spec.get("prompt", "")),
+        "style": spec.get("style", ""),
+        "size": spec.get("size", ""),
+        "templates": {
+            k: v["id"]
+            for k, v in spec.get("production", {}).items()
+            if k in ("profile", "style", "prompt", "flow")
+        },
         **{k: spec.get(k, "") for k in ("view", "mode", "action", "cells")},
     }
 
@@ -312,7 +341,19 @@ def state(project: Project):
             .where(jobs.c.project == project)
             .order_by(jobs.c.created.desc(), jobs.c.position.desc())
         ).mappings()
+        review_log = {}
+        for uid, body in conn.execute(
+            select(reviews.c.asset, reviews.c.body)
+            .where(reviews.c.project == project)
+            .order_by(reviews.c.seq)
+        ):
+            review_log.setdefault(uid, []).append(json.loads(body))
         return {
+            "presets": production.catalog(conn, project),
+            "feedback": review_log,
+            "members": list(conn.scalars(select(users.c.name).where(users.c.role != "viewer")))
+            if access.team()
+            else ["本机工作区"],
             "assets": [a for a in all_assets if not a["trashed"]],
             "trash": [a for a in all_assets if a["trashed"]],
             "jobs": [job_info(j) for j in tasks],
@@ -325,12 +366,39 @@ def state(project: Project):
 def models(user: User):
     ready = server.logged_in()
     with server.db() as conn:
+        entries = providers.catalog(conn, user["role"])
         return {
             "codex": ready,
             "clip": bool(shutil.which("ffmpeg")),
-            "models": forge.model_catalog(ready),
+            "models": forge.model_catalog(ready, entries),
+            "providers": list(entries.values()),
             "defaults": orders.preferences(conn),
         }
+
+
+class ProviderConfig(BaseModel):
+    key: str = Field(default="", max_length=2048, json_schema_extra={"writeOnly": True})
+    remaining: int = Field(default=10, ge=0, le=100000)
+    editors: bool = False
+    remove: bool = False
+
+
+@app.post("/api/providers/{name}", dependencies=[Depends(admin)])
+def provider_config(name: str, body: ProviderConfig):
+    with server.db(True) as conn:
+        providers.configure(conn, server.DATA, name, body.model_dump())
+        return providers.catalog(conn, "admin")[name]
+
+
+@app.get("/api/video/{uid}", response_class=FileResponse)
+def source_video(uid: str, project: Project):
+    row = get_job(project, uid)
+    if not row["product"] or json.loads(row["spec"])["mode"] != "i2v":
+        raise HTTPException(404, "当前任务无生成视频")
+    clip = storage.cached(server.DATA, server.DATA / row["product"] / "source.mp4")
+    if not clip.is_file():
+        raise HTTPException(404, "未找到生成视频")
+    return FileResponse(clip, media_type="video/mp4")
 
 
 def get_job(project, uid):
@@ -419,6 +487,12 @@ def collection(uid: str, project: Project):
 
 
 class Item(BaseModel):
+    styleId: str = ""
+    profileId: str = ""
+    promptId: str = ""
+    flowId: str = ""
+    link: str = Field("", max_length=48)
+    revisionOf: str = ""
     kind: Literal["character", "animation", "effect", "scene", "ui", "item"]
     size: Literal["1024x1024", "1536x1024", "1024x1536"]
     name: str = ""
@@ -438,15 +512,21 @@ class Item(BaseModel):
 
 
 class Generate(BaseModel):
-    items: list[Item] = Field(min_length=1, max_length=12)
+    items: list[Item] = Field(min_length=1, max_length=100)
     reference: str = Field("", description="可选参考图，使用 Base64 data URL")
     referenceId: str = ""
     video: str = Field("", description="本地视频任务的 Base64 data URL")
     batch: bool = False
+    paidModels: list[str] = Field(
+        default_factory=list,
+        max_length=100,
+        description="每个付费任务均需明确写入所选 provider/model，重复任务重复填写",
+    )
 
 
 class Ticket(BaseModel):
     id: str
+    paidModels: list[str] = Field(default_factory=list, max_length=1)
 
 
 class Family(BaseModel):
@@ -469,18 +549,18 @@ class Settings(BaseModel):
     fps: int
 
 
-def change(op, data, project):
+def change(op, data, project, actor=None):
     with server.db(True) as conn:
-        result = server.change(conn, op, data, project)
+        result = server.change(conn, op, data, project, actor)
     if "ids" in result:
         server.READY.set()
     return result
 
 
 @app.post("/api/generate", dependencies=[Depends(writer)], response_model=Submission)
-def generate(body: Generate, project: Project):
-    """提交 1 至 12 个素材任务。用返回的 ids 查询进度，整套资源使用 batch 下载。"""
-    return change("generate", body.model_dump(exclude_none=True), project)
+def generate(body: Generate, project: Project, user: User):
+    """提交 1 至 100 个素材任务。用返回的 ids 查询进度，整套资源使用 batch 下载。"""
+    return change("generate", body.model_dump(exclude_none=True), project, user)
 
 
 @app.post("/api/projects", dependencies=[Depends(writer)])
@@ -499,14 +579,14 @@ def save(body: SaveAsset, project: Project):
 
 
 @app.post("/api/review", dependencies=[Depends(writer)])
-def review(body: Review, project: Project):
-    return change("review", body.model_dump(), project)
+def review(body: Review, project: Project, user: User):
+    return change("review", body.model_dump(), project, user)
 
 
 @app.post("/api/cancel", dependencies=[Depends(writer)])
 @app.post("/api/retry", dependencies=[Depends(writer)])
-def task(request: Request, body: Ticket, project: Project):
-    return change(request.url.path.split("/")[-1], body.model_dump(), project)
+def task(request: Request, body: Ticket, project: Project, user: User):
+    return change(request.url.path.split("/")[-1], body.model_dump(), project, user)
 
 
 @app.post("/api/star", dependencies=[Depends(writer)])
@@ -558,6 +638,126 @@ async def events(socket: WebSocket):
         await socket.close(code=4401)
     except (WebSocketDisconnect, OSError):
         return
+
+
+class EntryAction(BaseModel):
+    action: Literal["star", "delete"]
+    version: int
+
+
+@app.post("/api/presets", dependencies=[Depends(writer)])
+def save_preset(body: production.Recipe, project: Project):
+    with server.db(True) as conn:
+        return production.save(conn, project, body)
+
+
+@app.post("/api/presets/{uid}", dependencies=[Depends(writer)])
+def change_preset(uid: str, body: EntryAction, project: Project):
+    with server.db(True) as conn:
+        query = (
+            presets.delete() if body.action == "delete" else presets.update().values(star=1 - presets.c.star)
+        )
+        if not conn.execute(
+            query.where(presets.c.id == uid, presets.c.version == body.version, presets.c.project == project)
+        ).rowcount:
+            raise ValueError("模板已更新，请刷新")
+        return {}
+
+
+class Feedback(BaseModel):
+    action: Literal["submit", "accepted", "revise", "comment", "pending"]
+    note: str = Field("", max_length=400)
+    assignee: str = ""
+
+
+@app.post("/api/feedback/{uid}", dependencies=[Depends(writer)])
+def feedback(uid: str, body: Feedback, project: Project, user: User):
+    with server.db(True) as conn:
+        return production.review(conn, project, uid, body.action, body.note, body.assignee, user)
+
+
+@app.get("/api/batch-template")
+def sheet_template(user: User):
+    return Response(
+        assembly.template(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="GameArt-batch.xlsx"'},
+    )
+
+
+class Spreadsheet(BaseModel):
+    source: str = Field(max_length=2800000)
+
+
+@app.post("/api/spreadsheet", dependencies=[Depends(writer)])
+def spreadsheet(body: Spreadsheet, project: Project):
+    with TOOLS, server.db() as conn:
+        return assembly.parse(conn, project, media.decode(body.source))
+
+
+class RunFlow(BaseModel):
+    flow: str
+    asset: str
+
+
+@app.post("/api/run-flow")
+def flow_export(body: RunFlow, project: Project):
+    with TOOLS, server.db() as conn:
+        a = production.asset_row(conn, project, body.asset)
+        flow = next(
+            (p for p in production.catalog(conn, project) if p["id"] == body.flow and p["kind"] == "flow"),
+            None,
+        )
+        if not flow:
+            raise ValueError("请选择有效的工作流")
+        image = media.read(storage.cached(server.DATA, server.DATA / (a["id"] + ".png")).read_bytes())
+        _, data, mime = assembly.execute(flow, (image, a["cols"], a["rows"], a["count"]), a["fps"])
+        return Response(data, media_type=mime)
+
+
+class Switch(BaseModel):
+    enable: bool
+
+
+@app.post("/api/integrations/playmix", dependencies=[Depends(admin)])
+def mix_config(body: Switch, project: Project):
+    with server.db(True) as conn:
+        return playmix.rotate(conn, server.DATA, project, body.enable)
+
+
+@app.get("/api/integrations/playmix", dependencies=[Depends(admin)])
+def mix_status(project: Project):
+    with server.db() as conn:
+        return {
+            "project": project,
+            "enabled": bool(conn.scalar(select(mix_keys.c.id).where(mix_keys.c.id == project))),
+            "callback": bool(playmix.callback()),
+            "events": [
+                {**json.loads(r.body), "status": r.status, "attempts": r.attempts}
+                for r in conn.execute(
+                    select(deliveries)
+                    .where(deliveries.c.project == project)
+                    .order_by(deliveries.c.created.desc())
+                    .limit(20)
+                )
+            ],
+        }
+
+
+@app.get("/api/playmix/{project}/manifest")
+def mix_manifest(project: str, auth: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
+    with server.db() as conn:
+        playmix.authorize(conn, project, auth)
+        return playmix.manifest(conn, server.DATA, project)
+
+
+@app.get("/api/playmix/{project}/files/{uid}.png", response_class=FileResponse)
+def mix_image(project: str, uid: str, auth: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
+    with server.db() as conn:
+        playmix.authorize(conn, project, auth)
+        if uid not in playmix.released(conn, project):
+            raise HTTPException(404, "版本未发布")
+        return FileResponse(storage.cached(server.DATA, server.DATA / (uid + ".png")), media_type="image/png")
 
 
 app.mount("/", StaticFiles(directory=server.WEB, html=True, check_dir=False), name="studio")

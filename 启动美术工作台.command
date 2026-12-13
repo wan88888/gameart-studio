@@ -11,7 +11,7 @@ if [[ ! -x "$HOME/.codex/venvs/agent-sprite-forge/bin/forge-python" ]]; then
   exit 1
 fi
 launcher="$HOME/.codex/venvs/agent-sprite-forge/bin/forge-python"
-if ! "$launcher" -c 'import fastapi, sqlalchemy, alembic, uvicorn, cv2, websockets, resvg_py' 2>/dev/null; then
+if ! "$launcher" -c 'import fastapi, sqlalchemy, alembic, uvicorn, cv2, websockets, resvg_py, cryptography, openpyxl, defusedxml' 2>/dev/null; then
   echo "正在安装美术工作台依赖"
   uv pip install --python "$HOME/.codex/venvs/agent-sprite-forge/bin/python" -r studio/requirements.txt -r requirements-codeart.txt
 fi

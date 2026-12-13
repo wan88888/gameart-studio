@@ -1,5 +1,12 @@
+import type { Draft, ProductionData, Options } from './catalog'
 import { useEffect, useRef, type ReactNode } from 'react'
 import {
+  Palette,
+  ClipboardCheck,
+  Workflow,
+  FileSpreadsheet,
+  Combine,
+  Cable,
   LayoutDashboard,
   FolderOpen,
   ListChecks,
@@ -39,7 +46,7 @@ export const modules = [
     icon: Clapperboard,
     color: '#e9f2ff',
     example: '保持服饰和体型一致，动作轻盈，发梢随动作摆动',
-    views: ['跟随参考图', '侧面', '正面'],
+    views: ['跟随参考图', '侧面', '正面', '背面'],
   },
   {
     id: 'item',
@@ -107,7 +114,15 @@ export const basic = [
 ]
 export const batch = { id: 'batch', label: '批量生成', icon: Layers }
 export const models = { id: 'models', label: '模型管理', icon: Cpu }
-export const pages = [...basic, ...modules, ...tools, batch, models]
+export const productionPages = [
+  { id: 'templates', label: '模板与档案', icon: Palette },
+  { id: 'flows', label: '工作流编辑器', icon: Workflow },
+  { id: 'spreadsheet', label: '表格生成', icon: FileSpreadsheet },
+  { id: 'review', label: '协作审核', icon: ClipboardCheck },
+  { id: 'stage', label: '组合预览', icon: Combine },
+  { id: 'playmix', label: 'PlayMix', icon: Cable },
+]
+export const pages = [...basic, ...modules, ...tools, batch, models, ...productionPages]
 export const kinds: Record<string, string> = {
   character: '角色',
   animation: '动画',
@@ -133,8 +148,14 @@ export type Asset = Grid & {
   created: number
 }
 export type Job = {
+  model: string | null
+  paid: boolean
   qc: '' | 'clear' | 'warn' | 'fail'
-  verdict: 'pending' | 'accepted' | 'revise' | null
+  brief: string
+  templates: Options
+  size: string
+  style: string
+  verdict: 'submitted' | 'pending' | 'accepted' | 'revise' | null
   cancel_requested: number
   packaged: number
   stage: string
@@ -152,7 +173,10 @@ export type Job = {
   error: string
   created: number
 }
-export type Context = {
+export type Context = ProductionData & {
+  draft?: Draft
+  username: string
+  launch: (page: string, draft: Draft) => void
   role: 'admin' | 'editor' | 'viewer'
   assets: Asset[]
   jobs: Job[]
@@ -408,6 +432,20 @@ export function Home({ ctx, create }: { ctx: Context; create: () => void }) {
                 <small>{t.desc}</small>
               </span>
               <ChevronRight />
+            </button>
+          ))}
+        </div>
+      </section>
+      <section>
+        <h2>
+          <Workflow />
+          团队生产
+        </h2>
+        <div className="production-shortcuts">
+          {productionPages.map((p) => (
+            <button key={p.id} onClick={() => ctx.go(p.id)}>
+              <p.icon />
+              {p.label}
             </button>
           ))}
         </div>

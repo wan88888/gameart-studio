@@ -110,3 +110,51 @@ def transaction(root, write=False):
         yield conn
         if write:
             conn.execute(updates.update().values(revision=updates.c.revision + 1))
+
+
+providers = sa.Table(
+    "provider_keys",
+    metadata,
+    identifier(),
+    string("encrypted"),
+    string("generation"),
+    sa.Column("remaining", sa.Integer, nullable=False),
+    sa.Column("editors", sa.Boolean, nullable=False),
+)
+
+presets = sa.Table(
+    "presets",
+    metadata,
+    identifier(),
+    string("project"),
+    string("kind"),
+    string("name"),
+    string("body"),
+    sa.Column("version", sa.Integer, nullable=False),
+    sa.Column("star", sa.Integer, nullable=False),
+    sa.Column("updated", sa.BigInteger, nullable=False),
+    sa.UniqueConstraint("project", "kind", "name"),
+)
+reviews = sa.Table(
+    "asset_reviews",
+    metadata,
+    identifier(),
+    string("project"),
+    string("asset"),
+    sa.Column("seq", sa.Integer, nullable=False),
+    string("body"),
+    sa.UniqueConstraint("asset", "seq"),
+)
+mix_keys = sa.Table("mix_keys", metadata, identifier(), string("digest"), string("secret"))
+deliveries = sa.Table(
+    "deliveries",
+    metadata,
+    identifier(),
+    string("project"),
+    string("body"),
+    string("status"),
+    sa.Column("created", sa.BigInteger, nullable=False),
+    sa.Column("attempts", sa.Integer, nullable=False),
+    sa.Column("due", sa.BigInteger, nullable=False),
+)
+sa.Index("ix_deliveries_due", deliveries.c.status, deliveries.c.due)

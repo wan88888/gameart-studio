@@ -1,0 +1,222 @@
+.recipe-picker,
+.recipe-row,
+.review-event,
+.mix-code {
+  padding: 14px 16px;
+  background: #fafaf9;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.recipe-picker summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.recipe-picker[open] summary {
+  margin-bottom: 16px;
+}
+.recipe-row .row:empty {
+  display: none;
+}
+.recipe-row svg {
+  width: 18px;
+  height: 18px;
+}
+.swatch {
+  width: 21px;
+  height: 21px;
+  display: inline-block;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #0001;
+}
+.color-chip {
+  font: 12px monospace;
+  background: #f8f8f7;
+  border-radius: 8px;
+  padding: 6px;
+}
+.panel .row input[type='color'] {
+  width: 45px;
+  height: 36px;
+  padding: 2px;
+  cursor: pointer;
+}
+.mini-art {
+  flex: none;
+  background: #f4f3f2;
+  object-fit: contain;
+  width: 54px;
+  height: 54px;
+  border-radius: 10px;
+}
+.sheet-load {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  cursor: pointer;
+  border-radius: 14px;
+  border: 1px dashed #d1d1cf;
+  padding: 32px 10px;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.sheet-load svg {
+  width: 36px;
+  height: 36px;
+  color: var(--deep);
+}
+.sheet-load:hover,
+.desk-entry:hover,
+.stage-layer:hover,
+.stage-layer.chosen {
+  background: var(--peach);
+}
+.sheet-grid {
+  overflow: auto;
+  max-height: 55vh;
+}
+.sheet-grid table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 720px;
+}
+.sheet-grid th,
+.sheet-grid td {
+  text-align: left;
+  min-width: 88px;
+  max-width: 320px;
+  padding: 15px 10px;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
+}
+.sheet-grid th {
+  position: sticky;
+  top: 0;
+  background: #f8f8f8;
+}
+.desk-entry {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto 1fr auto;
+  text-align: left;
+  gap: 16px;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
+  padding: 12px;
+}
+.desk-entry span {
+  color: var(--deep);
+}
+.review-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.review-compare img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  background: #f3f3f3;
+  border-radius: 8px;
+}
+.review-event p {
+  white-space: pre-wrap;
+}
+.stage-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(292px, 1fr);
+  align-items: start;
+  gap: 24px;
+}
+.stage-select {
+  max-width: 260px;
+}
+.stage-frame {
+  border-radius: 12px;
+  overflow: hidden;
+  position: relative;
+  background: repeating-conic-gradient(#26282e 0% 25%, #2c2e35 0% 50%) 0 / 28px 28px;
+}
+.stage-frame canvas {
+  display: block;
+  width: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+.stage-frame span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: #fff;
+}
+.stage-layer {
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  text-align: left;
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
+}
+.stage-layer.chosen {
+  border-color: var(--accent);
+}
+.stage-layer img {
+  width: 35px;
+  height: 35px;
+}
+.stage-grid input[type='range'] {
+  width: 100%;
+}
+.mix-code {
+  line-height: 1.8;
+}
+@media (max-width: 960px) {
+  .stage-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .desk-entry {
+    padding: 8px 0;
+    gap: 10px;
+  }
+  .sheet-grid {
+    max-width: 100%;
+  }
+}
+.production-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+.production-shortcuts button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 58px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-weight: 550;
+}
+.production-shortcuts svg {
+  color: var(--deep);
+  width: 19px;
+  height: 19px;
+}
+.production-shortcuts button:hover {
+  background: var(--peach);
+  border-color: #f8ccaf;
+}
+@media (max-width: 1180px) {
+  .production-shortcuts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 620px) {
+  .production-shortcuts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

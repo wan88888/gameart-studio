@@ -84,6 +84,12 @@ test('窄屏无横向溢出', async ({ page }) => {
     'process',
     'batch',
     'models',
+    'templates',
+    'flows',
+    'spreadsheet',
+    'review',
+    'stage',
+    'playmix',
   ]) {
     await page.goto('/#' + route)
     await page.waitForTimeout(150)
@@ -159,6 +165,7 @@ test('批量生成提交同批角色、地图和多个动作', async ({ page }) 
 
 test('项目切换、移入回收站及恢复版本', async ({ page }) => {
   await page.goto('/#library')
+  await page.getByLabel('搜索素材').fill('冰晶幼龙')
   const name = await page.locator('.caption strong').first().innerText()
   await page.locator('.cover').first().click()
   page.once('dialog', (d) => d.accept())
@@ -188,6 +195,120 @@ test('离线 API 文档可展开生成请求', async ({ page }) => {
   await page.goto('/docs')
   const endpoint = page.locator('.opblock-summary').filter({ hasText: '/api/generate' })
   await endpoint.click()
-  await expect(page.getByText(/提交 1 至 12 个素材任务/)).toBeVisible()
+  await expect(page.getByText(/提交 1 至 100 个素材任务/)).toBeVisible()
   expect(remote).toEqual([])
+})
+
+test('配置付费服务，切换视频模型并逐次确认', async ({ page }) => {
+  await page.goto('/#models')
+  const key = 'studio-offline-test-fixture'
+  await page.getByRole('combobox', { name: '服务商', exact: true }).selectOption('xai')
+  await page.getByLabel('API Key', { exact: true }).fill(key)
+  await page.getByLabel('剩余可调用次数').fill('3')
+  await page.getByText('保存 API 配置', { exact: true }).click()
+  await expect(page.getByText('移除密钥', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('API Key', { exact: true })).toHaveValue('')
+  await expect(page.getByRole('combobox', { name: '图片模型', exact: true })).toHaveValue('codex-image_gen')
+  const model = 'xai/grok-imagine-video-1.5'
+  await page.getByRole('combobox', { name: '视频模型', exact: true }).selectOption(model)
+  await page.getByText('保存设置', { exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('已保存')
+  await page.locator('nav').getByText('动画生成').click()
+  await expect(page.getByLabel('本次动作生成方式')).toHaveValue(model)
+  await page.locator('input[type=file]').setInputFiles('src/v040/aria-master.png')
+  await expect(page.locator('.upload img')).toBeVisible()
+  const sent: unknown[] = []
+  await page.route('**/api/generate', (route) => {
+    sent.push(route.request().postDataJSON())
+    return route.fulfill({ json: { ids: [] } })
+  })
+  page.once('dialog', (dialog) => dialog.dismiss())
+  await page.getByText('开始生成', { exact: true }).click()
+  expect(sent.length).toBe(0)
+  page.once('dialog', (dialog) => dialog.accept())
+  await page.getByText('开始生成', { exact: true }).click()
+  await expect(page).toHaveURL(/#queue$/)
+  expect(sent[0]).toMatchObject({ paidModels: [model], items: [{ kind: 'animation', videoModel: model }] })
+  expect(JSON.stringify(sent)).not.toContain(key)
+  await page.locator('footer').getByText('模型管理').click()
+  await page.getByRole('combobox', { name: '视频模型', exact: true }).selectOption('sprite')
+  await page.getByText('保存设置', { exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('已保存')
+  page.once('dialog', (dialog) => dialog.accept())
+  await page.getByText('移除密钥', { exact: true }).click()
+  await expect(page.getByText('移除密钥', { exact: true })).toHaveCount(0)
+})
+
+test('保存项目色板与提示词，复用到创作表单', async ({ page }) => {
+  await page.goto('/#templates')
+  await page.getByLabel('名称', { exact: true }).fill('黄昏')
+  await page.getByLabel('画风说明').fill('水彩，柔和光照')
+  await page.getByText('加入色板').click()
+  await page.getByText('保存风格模板').click()
+  await expect(page.getByText('黄昏 · v1')).toBeVisible()
+  await page.getByRole('button', { name: '提示词', exact: true }).click()
+  await page.getByLabel('名称', { exact: true }).fill('小图标')
+  await page.getByLabel('提示词内容').fill('无描边 {描述}')
+  await page.getByText('保存提示词').click()
+  await page.getByText('用于生成').click()
+  await expect(page.getByRole('combobox', { name: '提示词', exact: true })).not.toHaveValue('')
+  await page.getByRole('combobox', { name: '风格模板', exact: true }).selectOption({ label: '黄昏 · v1' })
+  await expect(page.locator('.swatch')).toHaveCount(1)
+})
+
+test('表格预检、导出工作流和图层保存', async ({ page, request }) => {
+  await page.goto('/#spreadsheet')
+  const template = await request.get('/api/batch-template')
+  await page
+    .locator('input[type=file]')
+    .setInputFiles({
+      name: '任务.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer: await template.body(),
+    })
+  await expect(page.getByRole('button', { name: '提交 5 个任务' })).toBeVisible()
+  await page.locator('nav').getByText('工作流编辑器').click()
+  await page.getByLabel('名称', { exact: true }).fill('逐帧导出')
+  await page.getByText('＋ 缩放').click()
+  await page.getByText('保存工作流').click()
+  await page.getByLabel('试运行素材').selectOption({ index: 1 })
+  const download = page.waitForEvent('download')
+  await page.getByText('执行并下载').click()
+  expect((await download).suggestedFilename()).toMatch(/zip$/)
+  await page.locator('nav').getByText('组合预览').click()
+  await page.getByLabel('添加图层').selectOption({ index: 1 })
+  await page.getByLabel('添加图层').selectOption({ index: 2 })
+  await page.getByLabel('组合名称').fill('试景')
+  await page.getByText('保存组合').click()
+  await expect(page.getByLabel('打开组合')).not.toHaveValue('')
+  await page.reload()
+  await page.getByLabel('打开组合').selectOption({ index: 1 })
+  await expect(page.locator('.stage-layer')).toHaveCount(2)
+  const shot = page.waitForEvent('download')
+  await page.getByText('导出当前画面').click()
+  expect((await shot).suggestedFilename()).toMatch(/png$/)
+})
+
+test('审核分配、批注与项目专用凭据', async ({ page }) => {
+  await page.goto('/#review')
+  await page.locator('.desk-entry').filter({ hasText: '秘藏宝箱' }).first().click()
+  await page.locator('dialog summary').first().click()
+  await page.getByPlaceholder('选择成员').fill('本机工作区')
+  await page.getByText('提交审核', { exact: true }).click()
+  await expect(page.locator('.review-event')).toHaveCount(1)
+  await page.getByPlaceholder('填写审核意见（可选）').fill('检查阴影')
+  await page.getByRole('button', { name: '添加批注' }).click()
+  await expect(page.locator('.review-event')).toHaveCount(2)
+  await page.keyboard.press('Escape')
+  await page.getByLabel('待我审核').check()
+  await expect(page.locator('.desk-entry')).toHaveCount(1)
+  await page.locator('nav').getByText('PlayMix').click()
+  await page.getByText('启用同步凭据').click()
+  await expect(page.getByLabel('PLAYMIX_TOKEN', { exact: true })).not.toHaveValue('')
+  await page.reload()
+  await expect(page.getByText('轮换凭据')).toBeVisible()
+  await expect(page.getByLabel('PLAYMIX_TOKEN', { exact: true })).toHaveCount(0)
+  page.once('dialog', (d) => d.accept())
+  await page.getByText('撤销凭据').click()
+  await expect(page.getByText('启用同步凭据')).toBeVisible()
 })

@@ -13,6 +13,7 @@ from pathlib import Path
 import cv2
 import forge
 import numpy as np
+import providers
 import sprites
 from PIL import Image, ImageOps
 from workflows import SPRITE, map_prompt, record
@@ -320,8 +321,15 @@ def generate(spec, folder):
         )
         references.append(guide)
         text += "最后一张图仅用于分格定位，禁止绘制引导线、边框和背景色带。"
+    if (folder / "style.png").exists():
+        pos = int((folder / "reference.png").exists() or kind == "animation")
+        references.insert(pos, folder / "style.png")
+        text += f"\n第 {pos + 1} 张图仅参考笔触、材质与色彩，不复制其主体和构图。"
     (folder / "prompt.txt").write_text(text, encoding="utf8")
-    source, receipt = forge.image(folder, size, references)
+    if providers.paid(spec):
+        source, receipt = providers.route(folder, spec["imageModel"], references, size=size)
+    else:
+        source, receipt = forge.image(folder, size, references)
     with Image.open(source) as generated:
         check_size(*generated.size)
         forge.write(
@@ -340,3 +348,54 @@ def generate(spec, folder):
         return sprites.process_sheet(im, target, kind == "effect"), 3, 2, 6
     dims = tuple(map(int, spec["size"].split("x")))
     return ImageOps.pad(im, dims, method=Image.Resampling.LANCZOS), 1, 1, 1
+
+
+def generate_video(spec, folder):
+    """Plan an action on the normalized master. Only a silent video track enters the package."""
+    import motion
+
+    step, meta, words = sprites.action_plan(spec, folder, motion.ACTIONS[spec["action"]])
+    prompt = (
+        f"Animate this single full-body character. {meta['identity_recap']}. "
+        f"Facing {words['facing']}. {step['motion']} {step['negatives']} "
+        f"Keep identity, framing, palette and scale fixed. Static flat {words['key']} background. "
+        f"No text, camera movement, cuts, music or audio. {spec['style']} {spec['view']} {spec['prompt']}"
+    )
+    (folder / "prompt.txt").write_text(prompt, encoding="utf8")
+    path, receipt = providers.route(
+        folder, spec["videoModel"], [folder / "master/master.png"], seconds=spec["seconds"]
+    )
+    target = folder / "deliver"
+    forge.write(target / "generation.json", receipt)
+    clip = target / "source.mp4"
+    try:
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-v",
+                "error",
+                "-protocol_whitelist",
+                "file",
+                "-format_whitelist",
+                "mov",
+                "-i",
+                str(path),
+                "-map",
+                "0:v:0",
+                "-an",
+                "-map_metadata",
+                "-1",
+                "-c:v",
+                "copy",
+                "-movflags",
+                "+faststart",
+                str(clip),
+            ],
+            check=True,
+            timeout=60,
+            capture_output=True,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        raise ValueError("已收到视频，封装失败。请先检查本地任务和账单") from e
+    (folder / "input").hardlink_to(clip)

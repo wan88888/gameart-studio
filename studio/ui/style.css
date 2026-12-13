@@ -1646,3 +1646,26 @@ body:has(dialog[open]) {
     min-height: 310px;
   }
 }
+.provider-panel {
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+  overflow-wrap: anywhere;
+}
+.paid-note {
+  padding: 10px 12px;
+  background: var(--peach);
+  color: #92370d;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.generated-video {
+  display: block;
+  width: 100%;
+  max-height: 260px;
+  border-radius: 10px;
+  background: #171719;
+}
+.model-list .grow,
+.job .grow {
+  overflow-wrap: anywhere;
+}

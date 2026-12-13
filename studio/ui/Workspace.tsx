@@ -1,10 +1,11 @@
+import type { ProductionData } from './catalog'
 import { useEffect, useState, type ReactNode } from 'react'
 import { FolderPlus, LogOut, ShieldCheck } from 'lucide-react'
 import { activeProject, Dialog, file, latest, request, type Asset, type Job } from './core'
 
 type Role = 'admin' | 'editor' | 'viewer'
 export type Actor = { id: string; name: string; role: Role; team: boolean }
-export type Workspace = {
+export type Workspace = ProductionData & {
   assets: Asset[]
   trash: Asset[]
   jobs: Job[]
@@ -182,8 +183,9 @@ export function WorkspaceDialog({
               {[
                 [latest(state.assets).length, '素材'],
                 [
-                  state.jobs.filter((j) => j.status === 'done' && !['video', 'fx', 'map'].includes(j.mode))
-                    .length,
+                  state.jobs.filter(
+                    (j) => j.status === 'done' && !['video', 'fx', 'map', 'i2v'].includes(j.mode),
+                  ).length,
                   '生图成功',
                 ],
                 [state.jobs.filter((j) => j.status === 'failed').length, '任务失败'],

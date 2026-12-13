@@ -16,6 +16,8 @@ import database
 import forge
 import jobs as orders
 import media
+import playmix
+import production
 import storage
 from database import assets, jobs, projects
 from sqlalchemy import select
@@ -126,8 +128,8 @@ def logged_in():
         return False
 
 
-def enqueue(conn, data, project="default"):
-    return orders.enqueue(conn, data, DATA, logged_in, project)
+def enqueue(conn, data, project="default", actor=None):
+    return orders.enqueue(conn, data, DATA, logged_in, project, actor)
 
 
 class Cancelled(Exception):
@@ -159,6 +161,7 @@ def process_next():
                 .first()
             )
             if not parent or parent["status"] != "done":
+                playmix.emit(conn, job["project"], "job.failed", job=uid)
                 conn.execute(
                     jobs.update()
                     .where(current)
@@ -191,6 +194,8 @@ def process_next():
                 if (candidate / "master.json").is_file():
                     master = candidate
         spec = orders.normalize(original, orders.PREFERENCES)
+        if "production" in original:
+            spec["production"] = original["production"]
         result, source, product = orders.produce(DATA, job, spec, stage, logged_in, master)
         storage.publish(DATA, DATA / product)
         with db(True) as conn:
@@ -201,6 +206,7 @@ def process_next():
                 job["name"],
                 job["kind"],
                 result,
+                parent=spec.get("production", {}).get("family"),
                 prompt=forge.load(DATA / product / "asset.json")["prompt"],
                 source=source,
                 fps=spec["fps"],
@@ -217,6 +223,7 @@ def process_next():
                     qc=forge.load(DATA / product / "workflow.json")["qc"],
                 )
             )
+            playmix.emit(conn, job["project"], "job.done", job=uid, asset=asset, assetKind=job["kind"])
     except Exception as exc:  # noqa: BLE001 - isolate individual Forge failures
         with db(True) as conn:
             if isinstance(exc, Cancelled) or conn.scalar(select(jobs.c.cancel_requested).where(current)):
@@ -225,6 +232,7 @@ def process_next():
                 )
             else:
                 traceback.print_exc()
+                playmix.emit(conn, job["project"], "job.failed", job=uid)
                 conn.execute(jobs.update().where(current).values(status="failed", error=str(exc)[:500]))
     return True
 
@@ -251,7 +259,7 @@ def work(stop):
             traceback.print_exc()
 
 
-def change(conn, endpoint, data, project="default"):
+def change(conn, endpoint, data, project="default", actor=None):
     match = (jobs.c.id == data.get("id")) & (jobs.c.project == project)
     if endpoint == "review":
         verdict = data["verdict"]
@@ -264,15 +272,9 @@ def change(conn, endpoint, data, project="default"):
             or not storage.cached(DATA, DATA / job["product"] / "workflow.json").is_file()
         ):
             raise ValueError("当前资源没有可审核的生产记录")
-        result = {
-            "verdict": verdict,
-            "note": str(data.get("note", "")).strip()[:400],
-            "time": int(time.time() * 1000),
-        }
-        conn.execute(jobs.update().where(match).values(review=json.dumps(result, ensure_ascii=False)))
-        return result
+        return production.review(conn, project, job["asset"], verdict, str(data.get("note", "")), "", actor)
     if endpoint == "generate":
-        return enqueue(conn, data, project)
+        return enqueue(conn, data, project, actor)
     if endpoint == "save":
         im = media.read(media.decode(data["source"]))
         kind = data["kind"]
@@ -290,6 +292,15 @@ def change(conn, endpoint, data, project="default"):
         )
         return {"id": uid}
     if endpoint in ("star", "trash", "restore"):
+        if endpoint == "trash":
+            for aid in conn.scalars(
+                select(assets.c.id)
+                .where(assets.c.project == project, assets.c.family == data["family"])
+                .with_for_update()
+            ):
+                events = production.history(conn, project, aid)
+                if events and events[-1]["verdict"] == "accepted":
+                    raise ValueError("该素材有已确认的版本，请先撤销审核")
         values = {"star": 1 - assets.c.star} if endpoint == "star" else {"trashed": int(endpoint == "trash")}
         if not conn.execute(
             assets.update()
@@ -310,10 +321,8 @@ def change(conn, endpoint, data, project="default"):
             raise ValueError("任务已结束")
         return {}
     if endpoint == "retry":
-        return orders.retry(conn, data["id"], project)
+        return orders.retry(conn, data["id"], project, actor, data.get("paidModels", []))
     if endpoint == "preferences":
-        if not logged_in():
-            raise ValueError("请先登录 ChatGPT 再设置默认模型")
         return orders.preferences(conn, data)
     if endpoint == "projects":
         name = data["name"].strip()

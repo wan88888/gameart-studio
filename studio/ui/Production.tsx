@@ -1,3 +1,4 @@
+import { ProviderKeys } from './ProviderKeys'
 import { useEffect, useState } from 'react'
 import { RefreshCw, Save, Download, RotateCcw, Check, ShieldCheck, LockKeyhole } from 'lucide-react'
 import { api, type Context, type Job, request, download } from './core'
@@ -6,8 +7,23 @@ export const effects = ['sequence', 'fx', 'ai']
 export const effectNames = ['AI 动态序列', '程序化粒子', 'AI 单张特效']
 export const actions = ['待机', '行走', '奔跑', '跳跃', '施法', '受击']
 type Model = { id: string; kind: string; provider: string; label: string; enabled: boolean; reason: string }
+type Provider = {
+  id: string
+  name: string
+  configured: boolean
+  enabled: boolean
+  remaining: number
+  editors: boolean
+  kinds: string[]
+}
 type Defaults = { imageModel: string; videoModel: string; effects: string; fps: number }
-export type Catalog = { codex: boolean; clip: boolean; models: Model[]; defaults: Defaults }
+export type Catalog = {
+  codex: boolean
+  clip: boolean
+  models: Model[]
+  providers: Provider[]
+  defaults: Defaults
+}
 
 export function Models({ ctx }: { ctx: Context }) {
   const [state, setState] = useState<Catalog>()
@@ -44,7 +60,7 @@ export function Models({ ctx }: { ctx: Context }) {
     state?.models
       .filter((m) => m.kind === type)
       .map((m) => (
-        <option key={m.id} value={m.id} disabled={!m.enabled}>
+        <option key={m.id} value={m.id} disabled={!m.enabled && m.id !== 'codex-image_gen'}>
           {m.label}
           {!m.enabled ? ' · ' + m.reason : ''}
         </option>
@@ -87,7 +103,9 @@ export function Models({ ctx }: { ctx: Context }) {
               </select>
             </label>
             <small>
-              暂无授权的视频模型。
+              {state.models.some((m) => m.kind === 'video' && m.enabled)
+                ? '已解锁付费图生视频。'
+                : '配置 xAI、BytePlus 或 fal.ai 密钥后可选择视频模型。'}
               {state.clip ? '本机 FFmpeg 可处理已有视频。' : '未检测到 FFmpeg，动画打包需要此工具。'}
             </small>
             <label>
@@ -101,24 +119,18 @@ export function Models({ ctx }: { ctx: Context }) {
               </select>
             </label>
             <Fps value={config.fps} set={(fps) => edit({ ...config, fps })} />
-            <button
-              className="btn primary"
-              disabled={loading || !state.codex || ctx.role !== 'admin'}
-              onClick={save}
-            >
+            <button className="btn primary" disabled={loading || ctx.role !== 'admin'} onClick={save}>
               <Save />
               保存设置
             </button>
+            {ctx.role === 'admin' && <ProviderKeys ctx={ctx} catalog={state} refresh={check} />}
           </div>
           <div className="panel stack">
             <h2>
               <ShieldCheck />
               模型目录
             </h2>
-            <p>
-              读取项目内的模型清单。仅允许 Codex CLI 生图，付费 API
-              均已禁用，不会自动切换服务。未授权条目只供查阅。
-            </p>
+            <p>默认使用 Codex 生图。以下型号来自 Forge 能力目录，配置密钥后可用性仍取决于服务商账户权限。</p>
             <div className="chips">
               {['image', 'video'].map((key, i) => (
                 <button key={key} className={kind === key ? 'selected' : ''} onClick={() => tab(key)}>

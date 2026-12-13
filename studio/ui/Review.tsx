@@ -2,27 +2,15 @@ import { useEffect, useState } from 'react'
 import { ClipboardCheck, ChevronDown } from 'lucide-react'
 import { request, type Job } from './core'
 
-type Verdict = 'pending' | 'accepted' | 'revise'
-type Review = { note: string; verdict: Verdict }
 type Workflow = {
+  generation?: { route: string; model: string; estimateUsd: number | null; durationUsed?: number }
   guides: { skill: string; rules: { section: string; review: string }[] }[]
   steps: { skill: string; tool: string; step: string; status: string }[]
   findings: { file: string; check: { id: string; status: string; value: unknown; threshold: unknown } }[]
-  review: Review | null
 }
-const verdicts = { pending: '待人工确认', accepted: '已确认', revise: '需修改' }
-export function ProductionReview({
-  job,
-  refresh,
-  readonly,
-}: {
-  readonly: boolean
-  job: Job
-  refresh: () => Promise<void>
-}) {
+const verdicts = { submitted: '审核中', pending: '待人工确认', accepted: '已确认', revise: '需修改' }
+export function ProductionReview({ job, children }: { job: Job; children: import('react').ReactNode }) {
   const [record, setRecord] = useState<Workflow | null>(null)
-  const [note, setNote] = useState('')
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
     let live = true
@@ -30,7 +18,6 @@ export function ProductionReview({
       .then((data) => {
         if (!live) return
         setRecord(data)
-        setNote(data?.review?.note || '')
       })
       .catch(() => {
         if (live) setError('无法读取生产记录')
@@ -39,22 +26,14 @@ export function ProductionReview({
       live = false
     }
   }, [job.id])
-  async function decide(verdict: Verdict) {
-    if (!record) return
-    setBusy(true)
-    setError('')
-    try {
-      const review = await request<Review>('review', { id: job.id, verdict, note })
-      setRecord({ ...record, review })
-      await refresh()
-    } catch (e) {
-      setError((e as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-  if (!record) return error ? <small className="error">{error}</small> : null
-  const state = record.review?.verdict || 'pending'
+  if (!record)
+    return (
+      <>
+        {error && <small className="error">{error}</small>}
+        {children}
+      </>
+    )
+  const state = job.verdict || 'pending'
   return (
     <details className="review">
       <summary>
@@ -66,6 +45,23 @@ export function ProductionReview({
         <ChevronDown />
       </summary>
       <div className="stack compact">
+        {record.generation && (
+          <div>
+            <h3>模型回执</h3>
+            <small>
+              {record.generation.route} · {record.generation.model}
+            </small>
+            {job.paid && (
+              <small>
+                {record.generation.durationUsed ? record.generation.durationUsed + ' 秒 · ' : ''}
+                {record.generation.estimateUsd == null
+                  ? '暂无价格估算'
+                  : '估算 $' + record.generation.estimateUsd}
+                ，实际费用以供应商账单为准。
+              </small>
+            )}
+          </div>
+        )}
         <h3>执行步骤</h3>
         <ol>
           {record.steps.map((s, i) => (
@@ -95,29 +91,7 @@ export function ProductionReview({
         <ul>
           {record.guides.flatMap((g) => g.rules.map((r) => <li key={g.skill + r.section}>{r.review}</li>))}
         </ul>
-        <textarea
-          readOnly={readonly}
-          value={note}
-          maxLength={400}
-          rows={2}
-          placeholder="填写审核意见（可选）"
-          onChange={(e) => setNote(e.target.value)}
-        />
-        {error && <small className="error">{error}</small>}
-        <div className="row wrap">
-          <button className="btn primary" disabled={busy || readonly} onClick={() => decide('accepted')}>
-            确认采用
-          </button>
-          <button className="btn" disabled={busy || readonly} onClick={() => decide('revise')}>
-            标记需修改
-          </button>
-          {state !== 'pending' && (
-            <button className="link" disabled={busy || readonly} onClick={() => decide('pending')}>
-              撤销审核
-            </button>
-          )}
-        </div>
-        <small>审核意见随当前版本的资源包导出，保留原始质检结果。</small>
+        {children}
       </div>
     </details>
   )

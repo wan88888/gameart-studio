@@ -53,8 +53,9 @@ def run(skill, name, *args, timeout=150):
     return result.stdout.strip()
 
 
-def model_catalog(connected):
-    """Advertise the repository catalog. Only the approved transport is executable."""
+def model_catalog(connected, providers=None):
+    """Only administrator-configured providers can be selected."""
+    providers = providers or {}
     registry = load(SKILLS / "generate2dmedia/references/capabilities.json")
     models = [
         {
@@ -71,28 +72,41 @@ def model_catalog(connected):
         for key, record in entry["models"].items():
             if (provider, key) in retired or record["kind"] not in ("image", "video"):
                 continue
+            info = providers.get(provider, {})
+            enabled = info.get("enabled", False)
             models.append(
                 {
                     "id": provider + "/" + key,
                     "provider": entry["label"],
                     "kind": record["kind"],
                     "label": key,
-                    "enabled": False,
-                    "reason": "未授权 · 付费 API 已禁用",
+                    "enabled": enabled,
+                    "providerId": provider,
+                    "editOnly": record["kind"] == "image" and not record["image"]["generate"],
+                    "reason": (
+                        "付费 · 仅参考图编辑"
+                        if record["kind"] == "image" and not record["image"]["generate"]
+                        else "付费 · 已配置，未验证在线权限"
+                    )
+                    if enabled
+                    else "未配置 API Key"
+                    if not info.get("configured")
+                    else "请求上限已用完"
+                    if not info["remaining"]
+                    else "当前角色不可使用",
                 }
             )
     return models
 
 
 def check_models(image, video):
-    if image != IMAGE_MODEL:
-        raise ValueError("当前只允许使用已通过 ChatGPT 登录的 Codex 图片模型")
-    if video != MOTION_MODE:
-        raise ValueError("没有获授权的视频生成模型，请使用图片序列或导入本地视频")
+    import providers
+
+    providers.validate(image, video)
 
 
 def image(folder, size, references):
-    """The sole allowed generation boundary. No auto route, retries or paid transports."""
+    """Codex route only. A failure must never trigger a paid fallback."""
     argv = [
         "image",
         "--route",

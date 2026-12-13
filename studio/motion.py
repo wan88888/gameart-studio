@@ -193,7 +193,7 @@ def prepare_frames(frames):
 
 def package(frames, spec, out):
     effect = spec["kind"] == "effect"
-    local = spec["mode"] == "video"
+    local = spec["mode"] in ("video", "i2v")
     code = spec["mode"] == "fx"
     action = "fx" if effect else ACTIONS[spec["action"]]
     loop = action in ("idle", "walk", "run")

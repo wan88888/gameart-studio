@@ -7,9 +7,12 @@ import time
 import uuid
 import zipfile
 
+import assembly
 import forge
 import media
 import motion
+import production
+import providers
 import storage
 import workflows
 import world
@@ -18,7 +21,7 @@ from database import preferences as settings
 from sqlalchemy import select
 
 LOCAL = {"map", "video", "fx"}
-MODES = {"scene": ("ai", "map"), "animation": ("ai", "video"), "effect": ("sequence", "fx", "ai")}
+MODES = {"scene": ("ai", "map"), "animation": ("ai", "video", "i2v"), "effect": ("sequence", "fx", "ai")}
 PREFERENCES = {
     "imageModel": forge.IMAGE_MODEL,
     "videoModel": forge.MOTION_MODE,
@@ -30,6 +33,13 @@ PREFERENCES = {
 def preferences(conn, update=None):
     if update is not None:
         forge.check_models(update["imageModel"], update["videoModel"])
+        allowed = providers.catalog(conn, "admin")
+        for model in (update["imageModel"], update["videoModel"]):
+            if (
+                model not in (forge.IMAGE_MODEL, forge.MOTION_MODE)
+                and not allowed[model.split("/", 1)[0]]["enabled"]
+            ):
+                raise ValueError("该供应商未配置或请求次数已用尽")
         if update["effects"] not in MODES["effect"]:
             raise ValueError("请选择支持的特效方式")
         cfg = {k: update[k] for k in PREFERENCES}
@@ -54,11 +64,23 @@ def normalize(item, config):
     mode = item.get("mode", config["effects"] if kind == "effect" else "ai")
     if mode not in MODES.get(kind, ("ai",)):
         raise ValueError("生成方式与素材类型不匹配")
+    if kind == "animation" and mode != "video":
+        if spec["videoModel"] != forge.MOTION_MODE:
+            mode = "i2v"
+        elif mode == "i2v":
+            raise ValueError("请先选择图生视频模型")
     spec["mode"] = mode
     spec["fps"] = 20 if mode == "fx" else media.bounded(item.get("fps", config["fps"]), 4, 24)
     if kind == "animation":
         if spec["action"] not in motion.ACTIONS:
             raise ValueError("请选择有效动作")
+        if mode == "i2v":
+            durations = providers.choices()[spec["videoModel"]]["video"]["durations"]
+            values = durations.get("values") or list(
+                range(durations["min"], durations["max"] + 1, durations["step"])
+            )
+            spec["seconds"] = min(values, key=lambda n: abs(n - 4))
+            spec["fps"] = min(spec["fps"], 64 // spec["seconds"])
         spec["findCycle"] = item.get("findCycle") is True
         spec["keyMode"] = item.get("keyMode", "auto")
         if spec["keyMode"] not in ("auto", "none"):
@@ -84,13 +106,22 @@ def normalize(item, config):
     return spec
 
 
-def enqueue(conn, data, root, logged_in, project="default"):
+def enqueue(conn, data, root, logged_in, project="default", actor=None):
     items = data["items"]
-    if not isinstance(items, list) or not 1 <= len(items) <= 12:
-        raise ValueError("一次可提交 1 至 12 个任务")
+    if not isinstance(items, list) or not 1 <= len(items) <= 100:
+        raise ValueError("一次可提交 1 至 100 个任务")
     config = preferences(conn)
-    specs = [normalize(it, config) for it in items]
-    if any(s["mode"] not in LOCAL for s in specs) and not logged_in():
+    specs = []
+    for item in items:
+        resolved, frozen = production.resolve(conn, project, item)
+        spec = normalize(resolved, config)
+        if frozen:
+            spec["production"] = frozen
+        specs.append(spec)
+    if data.get("reference") and len(specs) > 12:
+        raise ValueError("共用上传文件的批次最多 12 项，较大批次请使用角色档案")
+    providers.authorize(conn, specs, data.get("paidModels", []), actor)
+    if any(providers.active(s) == forge.IMAGE_MODEL for s in specs) and not logged_in():
         raise ValueError("请先在本机使用 ChatGPT 登录 Codex")
     reference = media.read(media.decode(data["reference"])) if data.get("reference") else None
     prior = ""
@@ -119,7 +150,7 @@ def enqueue(conn, data, root, logged_in, project="default"):
     video = media.decode(data["video"]) if data.get("video") else None
     batch = uuid.uuid4().hex if len(items) > 1 or data.get("batch") else ""
     specs.sort(key=lambda s: s["kind"] != "character")
-    parent = ""
+    parents = {}
     ids = []
     created = int(time.time() * 1000)
     for position, spec in enumerate(specs):
@@ -129,15 +160,44 @@ def enqueue(conn, data, root, logged_in, project="default"):
             raise ValueError("请单独上传一段动作视频")
         if mode == "map" and not reference:
             raise ValueError("请上传地图底图")
-        if kind == "character" and not parent:
-            parent = uid
-        linked = (parent or prior) if kind == "animation" and mode == "ai" else ""
-        if kind == "animation" and mode == "ai" and not (reference or linked):
+        frozen = spec.get("production", {})
+        identity = frozen.get("identity")
+        link = frozen.get("link")
+        if kind == "character":
+            parents.setdefault(spec["name"], []).append(uid)
+        linked = ""
+        is_motion = kind == "animation" and mode in ("ai", "i2v")
+        if is_motion:
+            if link:
+                if len(parents.get(link, [])) != 1:
+                    raise ValueError("未找到唯一的同批角色：" + link)
+                linked = parents[link][0]
+            elif not identity:
+                if len(parents) == 1 and len(next(iter(parents.values()))) == 1:
+                    linked = next(iter(parents.values()))[0]
+                elif parents:
+                    raise ValueError("有多名角色，请为每个动作指定关联角色")
+                else:
+                    linked = prior
+            elif identity:
+                linked = (
+                    conn.scalar(
+                        select(jobs.c.id).where(
+                            jobs.c.project == project,
+                            jobs.c.asset == identity,
+                            jobs.c.kind == "character",
+                            jobs.c.status == "done",
+                        )
+                    )
+                    or ""
+                )
+        if is_motion and not (reference or linked or identity):
             raise ValueError("请上传角色图或在同批次生成角色")
+        providers.check_references(spec, bool(reference or identity))
         if not spec["prompt"] and reference is None and mode not in LOCAL and not linked:
             raise ValueError("请输入描述或选择参考图")
         name = spec["name"][:48] or spec["prompt"][:16] or media.KINDS[kind]
-        spec["hasReference"] = bool(reference and mode not in ("video", "fx") and not linked)
+        spec["hasReference"] = bool((reference or identity) and mode not in ("video", "fx") and not linked)
         ids.append(uid)
         conn.execute(
             jobs.insert().values(
@@ -157,44 +217,63 @@ def enqueue(conn, data, root, logged_in, project="default"):
     for uid, spec in zip(ids, specs, strict=True):
         folder = root / uid
         folder.mkdir()
-        if reference and spec["mode"] not in ("video", "fx") and not (spec["kind"] == "animation" and parent):
-            reference.save(folder / "reference.png")
+        if spec["hasReference"]:
+            identity = spec.get("production", {}).get("identity")
+            if identity:
+                shutil.copyfile(storage.cached(root, root / (identity + ".png")), folder / "reference.png")
+            else:
+                reference.save(folder / "reference.png")
         if spec["mode"] == "video":
             (folder / "input").write_bytes(video)
         storage.publish(root, folder)
     return {"ids": ids, "batch": batch}
 
 
-def retry(conn, uid, project="default"):
+def retry(conn, uid, project="default", actor=None, confirmed=()):
+    original = conn.scalar(select(jobs.c.spec).where(jobs.c.id == uid, jobs.c.project == project))
+    if not original:
+        raise ValueError("该任务无法重试")
+    spec = json.loads(original)
+    providers.authorize(conn, [spec], confirmed, actor)
     updated = conn.execute(
         jobs.update()
         .where(jobs.c.project == project, jobs.c.id == uid, jobs.c.status.in_(("failed", "cancelled")))
-        .values(status="queued", error="", stage="", cancel_requested=0)
+        .values(
+            status="queued", error="", stage="", cancel_requested=0, spec=json.dumps(spec, ensure_ascii=False)
+        )
     )
     if not updated.rowcount:
         raise ValueError("该任务无法重试")
-    conn.execute(
-        jobs.update()
-        .where(
+    # A paid dependent always needs its own fresh confirmation.
+    blocked = conn.execute(
+        select(jobs.c.id, jobs.c.spec).where(
             jobs.c.parent == uid,
             jobs.c.project == project,
             jobs.c.status == "failed",
             jobs.c.stage == "blocked",
         )
-        .values(status="queued", error="", stage="", cancel_requested=0)
-    )
+    ).all()
+    resume = [child for child, saved in blocked if not providers.paid(json.loads(saved))]
+    if resume:
+        conn.execute(
+            jobs.update()
+            .where(jobs.c.id.in_(resume))
+            .values(status="queued", error="", stage="", cancel_requested=0)
+        )
     return {"ids": [uid]}
 
 
 def produce(root, job, spec, stage, logged_in, master=None):
     folder = root / job["id"]
-    mode = spec["mode"]
     out = folder / uuid.uuid4().hex
     out.mkdir()
-    if mode not in LOCAL and not logged_in():
+    if providers.active(spec) == forge.IMAGE_MODEL and not logged_in():
         raise ValueError("请使用 ChatGPT 登录本机 Codex")
     if (folder / "reference.png").exists():
         shutil.copyfile(folder / "reference.png", out / "reference.png")
+    style_ref = spec.get("production", {}).get("style", {}).get("reference")
+    if style_ref and spec["mode"] not in LOCAL and spec["mode"] != "i2v":
+        shutil.copyfile(storage.cached(root, root / (style_ref + ".png")), out / "style.png")
     deliver = out / "deliver"
     deliver.mkdir()
     if master is not None:
@@ -208,6 +287,11 @@ def _build(root, job, spec, stage, folder, out, deliver):
     if mode == "fx":
         stage("烘焙粒子与运行时")
         frames = motion.fx(spec, deliver)
+    elif mode == "i2v":
+        stage("图生视频 · " + spec["videoModel"])
+        media.generate_video(spec, out)
+        stage("视频抽帧与抠图")
+        frames = motion.video(spec, out)
     elif mode == "video":
         stage("视频抽帧与抠图")
         (out / "input").hardlink_to(folder / "input")
@@ -217,7 +301,7 @@ def _build(root, job, spec, stage, folder, out, deliver):
         im = media.read((out / "reference.png").read_bytes())
         result = im, 1, 1, 1
     else:
-        stage("Codex 生成中")
+        stage("Codex 生成中" if not providers.paid(spec) else "付费生图 · " + spec["imageModel"])
         if spec.get("cells"):
             world.guide(spec, out)
         result = media.generate(spec, out)
@@ -232,6 +316,8 @@ def _build(root, job, spec, stage, folder, out, deliver):
     stage("保存资源包")
     image, cols, rows, count = result
     source = {"map": "existing", "fx": "code", "video": "video"}.get(mode, "codex-cli")
+    if providers.paid(spec):
+        source = "api:" + providers.paid(spec).split("/", 1)[0]
     image.save(deliver / "asset.png")
     if count > 1:
         gif, _ = media.export(
@@ -242,7 +328,7 @@ def _build(root, job, spec, stage, folder, out, deliver):
         "name": job["name"],
         "kind": kind,
         "source": source,
-        "model": spec["imageModel"] if source == "codex-cli" else None,
+        "model": providers.active(spec),
         "action": spec["action"],
         "mode": mode,
         "parent": job["parent"],
@@ -255,6 +341,20 @@ def _build(root, job, spec, stage, folder, out, deliver):
         else media.brief(spec),
         "review": "needs-visual-review",
     }
+    if spec.get("production"):
+        forge.write(deliver / "production.json", spec["production"])
+    flow = spec.get("production", {}).get("flow")
+    if flow:
+        stage("执行工作流 · " + flow["name"])
+        try:
+            preview, data, mime = assembly.execute(flow, result, spec["fps"])
+            preview.save(deliver / "workflow-preview.png")
+            (deliver / ("workflow.gif" if mime == "image/gif" else "workflow.zip")).write_bytes(data)
+        except ValueError as exc:
+            forge.write(
+                deliver / "flow-qa.json",
+                {"checks": [{"id": "workflow_export", "status": "fail", "value": str(exc)}]},
+            )
     forge.write(deliver / "asset.json", write_manifest)
     return result, source, str(deliver.relative_to(root))
 
@@ -279,6 +379,10 @@ def archive(conn, root, uid, group, stream, project="default"):
             prefix = f"{i + 1:02d}-{r['kind']}/" if group else ""
             if r["review"]:
                 z.writestr(prefix + "studio-review.json", r["review"])
+                z.writestr(
+                    prefix + "review-history.json",
+                    json.dumps(production.history(conn, project, r["asset"]), ensure_ascii=False),
+                )
             for path in base.rglob("*"):
                 if path.is_file() and not path.is_symlink():
                     z.write(path, prefix + path.relative_to(base).as_posix())

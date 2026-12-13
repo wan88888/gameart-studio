@@ -1,3 +1,5 @@
+import { PresetFields } from './Templates'
+import { styles, type Options } from './catalog'
 import { Board, Bundle, Fps, actions, defaultGrid, effects, effectNames, type Catalog } from './Production'
 import { useEffect, useState } from 'react'
 import {
@@ -31,28 +33,36 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
   const batch = page === 'batch',
     animation = page === 'animation'
   const m = modules.find((x) => x.id === page) || modules[0]
-  const [style, setStyle] = useState(animation ? '跟随参考图' : '像素风')
+  const draft = ctx.draft
+  const [options, pickOptions] = useState<Options>(draft?.templates || {})
+  const [style, setStyle] = useState(draft?.style || (animation ? '跟随参考图' : '像素风'))
 
   const editMap = page === 'scene' && ctx.input?.kind === 'scene'
   const oldMap = editMap ? ctx.jobs.find((j) => j.asset === ctx.input?.id) : undefined
-  const [view, setView] = useState(editMap ? '俯视地图' : m.views[0])
+  const [view, setView] = useState(draft?.view || (editMap ? '俯视地图' : m.views[0]))
   const [sceneView, setSceneView] = useState('俯视地图')
   const [fxView, setFxView] = useState('爆炸特效')
-  const [sceneMode, setSceneMode] = useState(editMap ? 'map' : 'ai')
-  const [motionMode, setMotionMode] = useState('ai')
+  const [sceneMode, setSceneMode] = useState(editMap || draft?.mode === 'map' ? 'map' : 'ai')
+  const [motionMode, setMotionMode] = useState(draft?.mode === 'video' ? 'video' : 'ai')
   const [fxMode, setFxMode] = useState('sequence')
   const [fps, setFps] = useState(10)
   const [color, setColor] = useState('#fe7b38')
   const [intensity, setIntensity] = useState(16)
   const [catalog, setCatalog] = useState<Catalog>()
+  const [imageModel, chooseImage] = useState('codex-image_gen')
+  const [videoModel, chooseVideo] = useState('sprite')
   const [cycle, setCycle] = useState(false)
   const [keyMode, setKey] = useState('auto')
   const [video, setVideo] = useState('')
   const [fileName, setFileName] = useState('')
-  const [selected, setSelected] = useState(['待机'])
-  const [cells, setCells] = useState(oldMap?.cells || '')
+  const [selected, setSelected] = useState([draft?.action || '待机'])
+  const [cells, setCells] = useState(draft?.cells || oldMap?.cells || '')
   const [layoutSize, setLayoutSize] = useState(
-    editMap && oldMap?.cells ? ctx.input!.width + 'x' + ctx.input!.height : '1536x1024',
+    draft?.cells && draft.size
+      ? draft.size
+      : editMap && oldMap?.cells
+        ? ctx.input!.width + 'x' + ctx.input!.height
+        : '1536x1024',
   )
   useEffect(() => {
     let live = true
@@ -60,8 +70,10 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
       .then((v) => {
         if (live) {
           setCatalog(v)
+          chooseImage(v.defaults.imageModel)
+          chooseVideo(v.defaults.videoModel)
           setFps(v.defaults.fps)
-          setFxMode(v.defaults.effects)
+          setFxMode((page === 'effect' && draft?.mode) || v.defaults.effects)
         }
       })
       .catch(() => ctx.notify('无法读取模型设置，请检查工作台服务'))
@@ -70,9 +82,11 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
     }
   }, [])
 
-  const [prompt, setPrompt] = useState('')
-  const [name, setName] = useState('')
-  const [size, setSize] = useState(page === 'scene' ? layoutSize : animation ? '1536x1024' : '1024x1024')
+  const [prompt, setPrompt] = useState(draft?.prompt || '')
+  const [name, setName] = useState(draft?.name || '')
+  const [size, setSize] = useState(
+    draft?.size || (page === 'scene' ? layoutSize : animation ? '1536x1024' : '1024x1024'),
+  )
   const [reference, setRef] = useState('')
   const [referenceId, setReferenceId] = useState('')
   const [picker, setPicker] = useState(false)
@@ -90,6 +104,10 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
   }
   useEffect(() => {
     if (ctx.input) void useAsset(ctx.input)
+    else if (draft?.reference) {
+      const a = ctx.assets.find((x) => x.id === draft.reference)
+      if (a) void useAsset(a)
+    }
   }, [ctx.input])
   const toggle = (id: string) =>
     choose((old) => (old.includes(id) ? old.filter((v) => v !== id) : [...old, id]))
@@ -101,7 +119,8 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
   const map = has('scene') && ['俯视地图', '等距场景'].includes(mapView)
   const localMap = page === 'scene' && sceneMode === 'map' && (map || view === '无缝地形')
   const local = clip || localMap || particle
-  const mapSize = batch ? '1536x1024' : size
+  const preset = ctx.presets.find((p) => p.id === options.style && !local)
+  const mapSize = preset?.size || (batch ? '1536x1024' : size)
   const terrain = layoutSize === mapSize && cells ? cells : defaultGrid(mapSize)
   const kindsToMake = batch
     ? choices.filter((k) => k !== 'animation')
@@ -114,18 +133,38 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
   ]
   const count = tasks.length
   const calls = local ? 0 : tasks.filter((t) => t.kind !== 'effect' || fxMode !== 'fx').length
+  const videoCalls = !clip && has('animation') && videoModel !== 'sprite' ? selected.length : 0
+  const imageCalls = calls - videoCalls
+  const unavailable = [...(imageCalls ? [imageModel] : []), ...(videoCalls ? [videoModel] : [])].some(
+    (id) => !catalog?.models.find((m) => m.id === id)?.enabled,
+  )
+  const paidModels = [
+    ...Array(imageModel === 'codex-image_gen' ? 0 : imageCalls).fill(imageModel),
+    ...Array(videoCalls).fill(videoModel),
+  ] as string[]
+  const summary = [...new Set(paidModels)]
+    .map((model) => model + ' × ' + paidModels.filter((p) => p === model).length)
+    .join('、')
   const submit = async () => {
     if (clip && !video) return ctx.notify('请先上传视频')
-    if (has('animation') && !clip && !reference && !has('character'))
+    if (has('animation') && !clip && !reference && !options.profile && !has('character'))
       return ctx.notify('请提供角色图或勾选同批角色')
     if (has('animation') && !selected.length) return ctx.notify('请勾选至少一个动作')
     if (localMap && !reference) return ctx.notify('请选择已有地图底图')
-    if (calls && !prompt.trim() && !reference) return ctx.notify('请输入描述或上传参考图')
+    if (calls && !prompt.trim() && !reference && !options.profile && !options.prompt && !options.style)
+      return ctx.notify('请输入描述或上传参考图')
     if (!count) return ctx.notify('请至少选择一种素材')
     const title = name.trim() || prompt.trim().slice(0, 14) || ctx.input?.name || fileName || view
     const items = tasks.map(({ kind, action }, i) => {
       const mode = kind === 'effect' ? fxMode : kind === 'animation' ? motionMode : localMap ? 'map' : 'ai'
-      const suffix = action ? ' · ' + action : batch ? ' · ' + kinds[kind] : count > 1 ? ' · ' + (i + 1) : ''
+      const suffix =
+        action && !title.endsWith(' · ' + action)
+          ? ' · ' + action
+          : batch
+            ? ' · ' + kinds[kind]
+            : count > 1
+              ? ' · ' + (i + 1)
+              : ''
       const itemView = batch
         ? kind === 'scene'
           ? sceneView
@@ -135,12 +174,20 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
         : view
       return {
         kind,
+        styleId: mode === 'ai' || mode === 'sequence' ? options.style : undefined,
+        profileId:
+          (kind === 'character' || (kind === 'animation' && !has('character'))) && mode === 'ai'
+            ? options.profile
+            : undefined,
+        promptId: local || mode === 'fx' ? undefined : options.prompt,
+        flowId: options.flow,
+        revisionOf: draft?.revisionOf,
         mode,
         action,
         name: title + suffix,
         prompt: batch ? prompt + ' ' + (details[kind] || '') : prompt,
-        imageModel: catalog?.defaults.imageModel,
-        videoModel: catalog?.defaults.videoModel,
+        imageModel,
+        videoModel,
         fps,
         color,
         intensity,
@@ -152,9 +199,21 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
         size: batch ? (kind === 'scene' ? '1536x1024' : '1024x1024') : size,
       }
     })
+    if (
+      paidModels.length &&
+      !window.confirm(
+        '确认提交 ' +
+          paidModels.length +
+          ' 次付费请求？\n' +
+          summary +
+          '\n提示词和参考图将发送给所选服务商，费用按其账单结算。',
+      )
+    )
+      return
     setBusy(true)
     try {
       await request('generate', {
+        paidModels,
         items,
         reference: clip || particle ? '' : reference,
         referenceId,
@@ -174,6 +233,11 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
     <>
       <div className="page-head">
         <h1>{batch ? '批量生成' : m.label}</h1>
+        {batch && (
+          <button className="btn" onClick={() => ctx.go('spreadsheet')}>
+            导入 Excel
+          </button>
+        )}
         <button className="btn" onClick={() => ctx.go('models')}>
           模型管理
           <ChevronRight />
@@ -181,6 +245,18 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
       </div>
       <div className="split">
         <div className="panel stack">
+          {draft?.revisionOf && (
+            <small className="paid-note">本次生成将保存为原素材的新版本，保留已审核的旧版。</small>
+          )}
+          {draft?.feedback && <small>上次审核意见 · {draft.feedback}</small>}
+          <PresetFields
+            ctx={ctx}
+            value={options}
+            change={pickOptions}
+            character={!local && (has('character') || has('animation'))}
+            local={local}
+            onPrompt={setPrompt}
+          />
           {animation && (
             <div className="chips">
               {['AI 角色动作', '处理已有视频'].map((v, i) => (
@@ -323,7 +399,13 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
             !particle && (
               <div>
                 <div className="row between field-title">
-                  {localMap ? '地图底图 · 必选' : animation ? '角色图 · 必选' : '参考图 · 可选'}
+                  {localMap
+                    ? '地图底图 · 必选'
+                    : animation
+                      ? options.profile
+                        ? '已使用角色档案原画'
+                        : '角色图 · 必选'
+                      : '参考图 · 可选'}
                   <button className="link" onClick={() => setPicker(true)}>
                     <Image />
                     从素材库选择
@@ -415,18 +497,12 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
             {!local && (
               <label>
                 美术风格
-                <select value={style} onChange={(e) => setStyle(e.target.value)}>
-                  {[
-                    '像素风',
-                    '欧美卡通',
-                    '日系动漫',
-                    'Q 版卡通',
-                    '手绘水彩',
-                    '低多边形',
-                    '3D 卡通',
-                    '写实奇幻',
-                    '跟随参考图',
-                  ].map((s) => (
+                <select
+                  disabled={!!preset?.baseStyle}
+                  value={preset?.baseStyle || style}
+                  onChange={(e) => setStyle(e.target.value)}
+                >
+                  {styles.map((s) => (
                     <option key={s}>{s}</option>
                   ))}
                 </select>
@@ -474,7 +550,11 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
                 <>
                   <label>
                     输出尺寸
-                    <select value={size} onChange={(e) => setSize(e.target.value)}>
+                    <select
+                      disabled={!!preset?.size}
+                      value={preset?.size || size}
+                      onChange={(e) => setSize(e.target.value)}
+                    >
                       {['1024x1024', '1536x1024', '1024x1536'].map((s) => (
                         <option value={s} key={s}>
                           {s.replace('x', ' × ')}
@@ -500,14 +580,57 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
           {page === 'effect' && fxMode === 'sequence' && (
             <small>每次生成 6 帧特效序列，完成后可预览并下载。</small>
           )}
-          <small>
-            {calls
-              ? 'Codex · ' + calls + ' 次图片生成。描述和参考图会发送至 Codex，使用本机 ChatGPT 订阅额度。'
-              : '在本机处理，不调用图片或视频模型。'}
-          </small>
+          {!!imageCalls && (
+            <label>
+              本次图片模型
+              <select value={imageModel} onChange={(e) => chooseImage(e.target.value)}>
+                {catalog?.models
+                  .filter((m) => m.kind === 'image')
+                  .map((m) => (
+                    <option key={m.id} disabled={!m.enabled} value={m.id}>
+                      {m.provider} · {m.label}
+                      {m.id !== 'codex-image_gen' ? ' · 付费' : ''}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
+          {has('animation') && !clip && (
+            <label>
+              本次动作生成方式
+              <select value={videoModel} onChange={(e) => chooseVideo(e.target.value)}>
+                <option value="sprite">图片序列 · 六帧关键姿势</option>
+                {catalog?.models
+                  .filter((m) => m.kind === 'video')
+                  .map((m) => (
+                    <option key={m.id} disabled={!m.enabled} value={m.id}>
+                      {m.provider} · {m.label} · 付费
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
+          {!!videoCalls && (
+            <small>
+              每个动作生成一个 720p 视频，按模型支持的时长选用最接近 4 秒的选项。保留无声 MP4，并提取最多 64
+              帧。
+            </small>
+          )}
+          {!!imageCalls && imageModel === 'codex-image_gen' && (
+            <small>Codex · {imageCalls} 次生图，使用本机 ChatGPT 订阅额度。</small>
+          )}
+          {!!paidModels.length && (
+            <small className="paid-note">付费请求 · {summary}。实际费用以供应商账单为准。</small>
+          )}
+          {!calls && <small>在本机处理，不调用图片或视频模型。</small>}
+          {catalog && unavailable && (
+            <small className="error">
+              当前模型不可用，请检查登录、API 配置和剩余次数，或手动选择其他模型。
+            </small>
+          )}
           <button
             className="btn primary"
-            disabled={busy || !catalog || ctx.role === 'viewer'}
+            disabled={busy || !catalog || unavailable || ctx.role === 'viewer'}
             onClick={submit}
           >
             {busy ? <LoaderCircle className="spin" /> : <Sparkles />}
@@ -534,7 +657,7 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
               {batch
                 ? '同一主题下生成角色、动作和其他素材。所有任务完成后，可在任务队列下载整套资源。'
                 : animation
-                  ? '待机、行走和奔跑按循环处理，跳跃、施法和受击按单次动作处理。AI 路径绘制六帧动作，生成图集、GIF、透明 WebM 和引擎清单。请检查帧间连贯性。'
+                  ? '待机、行走和奔跑按循环处理，跳跃、施法和受击按单次动作处理。可选择图片序列、付费图生视频或本地视频，生成图集、GIF、WebM 和引擎清单。请检查帧间连贯性。'
                   : map
                     ? '按网格拆分地面、道路、水域和障碍。导出分层 PNG、碰撞和导航、Tiled、Godot、LDtk 与可试玩网页。请核对画面与格子是否吻合。'
                     : page === 'scene' && view === '无缝地形'
@@ -580,9 +703,16 @@ export function Queue({ ctx }: { ctx: Context }) {
   const [busy, setBusy] = useState(false)
   const jobs = ctx.jobs.filter((j) => !filter || j.status === filter)
   async function action(op: string, id: string) {
+    const job = ctx.jobs.find((j) => j.id === id)
+    const paidModels = op === 'retry' && job?.paid ? [job.model] : []
+    if (
+      paidModels.length &&
+      !window.confirm('重试会重新发起 1 次付费请求，可能重复扣费。确认使用 ' + job?.model + '？')
+    )
+      return
     setBusy(true)
     try {
-      await request(op, { id })
+      await request(op, { id, paidModels })
       await ctx.refresh()
       setFilter('')
     } catch (e) {
@@ -628,6 +758,12 @@ export function Queue({ ctx }: { ctx: Context }) {
                     {kinds[j.kind]} · {clock(j.created)} {j.batch && ' · 同批 ' + j.batch.slice(0, 6)}{' '}
                     {j.parent && ' · 关联角色'} {j.stage && j.stage !== 'blocked' && ' · ' + j.stage}
                   </small>
+                  {j.model && (
+                    <small>
+                      {j.paid ? '付费 · ' : ''}
+                      {j.model}
+                    </small>
+                  )}
                   {j.qc && (
                     <small>
                       {j.qc === 'fail' ? (

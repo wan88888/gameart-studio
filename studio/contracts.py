@@ -17,6 +17,12 @@ class Submission(BaseModel):
 
 
 class JobStatus(BaseModel):
+    brief: str
+    style: str
+    size: str
+    templates: dict[str, str]
+    model: str | None
+    paid: bool
     id: str
     name: str
     kind: str

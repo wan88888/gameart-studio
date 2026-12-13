@@ -1,6 +1,8 @@
 name: gameart-studio
 x-runtime: &runtime
   STUDIO_TEAM: "1"
+  STUDIO_PLAYMIX_CALLBACK: ${STUDIO_PLAYMIX_CALLBACK:-}
+  STUDIO_KEY_SECRET: ${STUDIO_KEY_SECRET:-}
   STUDIO_DATABASE_URL: postgresql+psycopg://studio:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/studio
   STUDIO_REDIS_URL: redis://redis:6379/0
   STUDIO_S3_BUCKET: ${STUDIO_S3_BUCKET:-}

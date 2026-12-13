@@ -75,7 +75,7 @@ def sources(spec):
         return
     if mode == "fx":
         yield extract(CODE, GUIDES[CODE])
-    master = kind in ("character", "item") or (kind == "animation" and mode == "ai")
+    master = kind in ("character", "item") or (kind == "animation" and mode in ("ai", "i2v"))
     sections = ["Master still"] if master else []
     if mode == "sequence" or (kind == "animation" and mode == "ai"):
         sections.append("Generate (image routes)")
@@ -84,6 +84,8 @@ def sources(spec):
         keys = ["Motion and geometry rules", "Runtime and acceptance"]
         if kind == "animation":
             keys.insert(0, "Pipeline (one clip)" if mode == "video" else "A whole sprite set")
+        if mode == "i2v":
+            keys.insert(1, "Pipeline (one clip)")
         yield extract(VIDEO, keys)
 
 
@@ -151,6 +153,8 @@ def tracking(spec, out):
     token = _current.set(trace)
     try:
         yield trace
+        if (out / "generation.json").is_file():
+            trace["generation"] = load(out / "generation.json")
         trace["findings"] = list(findings(out))
         statuses = {f["check"]["status"] for f in trace["findings"]}
         trace["qc"] = "fail" if "fail" in statuses else "warn" if statuses else "clear"

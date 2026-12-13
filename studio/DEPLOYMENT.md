@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | Mac 本机 | 双击 `启动美术工作台.command` | SQLite、本地文件、单工作线程 | 本机 ChatGPT 登录的 Codex CLI |
 | Mac 团队 | 设置团队环境变量再执行 `npm start` | 可继续使用相同的本机组件 | 共用主机已授权的 Codex CLI |
-| Docker Compose | API 和独立 Worker，端口 8766 | PostgreSQL、Redis + Celery、命名卷 | 默认无 Codex 登录，保留本地工具、地图和程序化特效 |
+| Docker Compose | API 和独立 Worker，端口 8766 | PostgreSQL、Redis + Celery、命名卷 | 无宿主机登录，支持配置付费模型及本地处理 |
 
 React 19、TypeScript、Vite 和 Tailwind CSS 与原 CSS 一起构建，PixiJS 只在动画预览时加载。Python 端用 FastAPI、SQLAlchemy Core 和 Alembic。图像和视频工具仍由项目中的 Forge 脚本、Pillow、NumPy、SciPy、OpenCV、FFmpeg 和 Node 提供。
 
@@ -48,7 +48,7 @@ docker compose --env-file .env.studio ps
 
 打开 <http://127.0.0.1:8766>，使用 admin 和文件中的 STUDIO_ADMIN_PASSWORD 登录。停止时执行 `docker compose --env-file .env.studio down`，保留命名卷。不要添加删除卷的参数。备份需要一起保存数据库、文件卷与凭据文件。
 
-容器不导入宿主机的 ChatGPT 凭据。需要使用 Codex 生图时请选择上面的 Mac 启动方式。所有模式均禁止付费模型和自动切换提供方。只使用一个串行生成 Worker，避免重复消耗订阅。运行时调用原始技能脚本始终通过 `forge-python`。
+容器不导入宿主机的 ChatGPT 凭据。需要使用 Codex 生图时请选择上面的 Mac 启动方式。容器也可以使用管理员明确配置的付费模型，任何模式都不会自动切换供应商。只使用一个串行生成 Worker，避免重复消耗订阅。运行时调用原始技能脚本始终通过 `forge-python`。
 
 ## 独立配置与数据迁移
 
@@ -91,3 +91,30 @@ curl -fsS http://127.0.0.1:8765/api/generate \
 | WebSocket /api/events | 使用浏览器会话接收 revision 变化，然后读取状态 |
 
 开放接口可供 PlayMix 等调用端对接。本仓库不包含 PlayMix 客户端。
+
+## 付费模型与凭据
+
+工作台默认走 Codex 图片生成，其他服务必须由管理员在模型管理页配置。读取仓库内的 Forge 能力目录，排除已退役的条目。OpenAI、Gemini、xAI、BytePlus 和 fal.ai 可提供图片或参考图编辑，视频由目录中的 xAI、BytePlus、fal.ai 图生视频模型提供。目录描述请求形状，实际可用性取决于供应商、区域和账号。当前版本只允许目录内的固定服务商与模型，不支持任意代理地址。
+
+- 仅在可信本机或 HTTPS 团队站点填写密钥。默认以 Fernet 加密保存于数据库。首次保存时创建权限为 0600 的 `STUDIO_DATA/.provider-master`，不随素材包或 S3 发布。该文件和数据库一起泄露仍可能导致凭据泄露。生产环境建议首次配置前通过密钥管理工具为 API 和 Worker 注入相同的 `STUDIO_KEY_SECRET`，值为 URL 安全 Base64 编码的 32 字节随机数。外部密钥优先。迁移时需保留原密钥，切换加密密钥需重新录入服务商凭据。
+- 配置按整个部署共享。默认仅管理员可发起付费请求。管理员可逐个服务商授权创作者。只读成员不能提交。调用次数是手动配置的尝试上限，和美元、订阅额度、供应商余额无换算关系。变更、删除或停用配置会阻止旧授权继续用于新请求。
+- 付费任务在入队时验证模型、角色与确认次数，在发出请求前再次校验并扣减一次。上限不提前锁定，并行提交时以执行时余额为准。每次付费尝试仍通过专用 forge-python 启动器，在单独进程里读取管道传入的密钥，固定单一供应商和模型，在该次任务目录使用独立 Forge 账本并限制为一次付费请求。全局启动器、Codex 及其他任务的付费上限仍为 0。不会在供应商之间自动切换。
+- 集成端调用 `POST /api/generate` 时，在请求顶层提供 `paidModels`，每次付费生成填写一个完整模型 ID，重复使用同一模型时重复填写。列表的模型及次数必须与本次任务相符。图片项通过 `imageModel` 指定模型。动画项使用 `kind=animation` 和 `mode=ai`，指定动作和 `videoModel`，使用 `sprite` 表示图片序列，其他已授权视频模型使用上传角色图或同批角色原画。已有视频本机处理仍使用 `mode=video`。单任务付费重试需再次提交对应 `paidModels`。完成后可调用 `GET /api/video/{id}` 下载无声 MP4。
+- 本地预检不会验证账号权限和额度。使用供应商前请按 [团队迭代清单](ROADMAP.md) 进行小额验收。若要停用付费功能，请将默认模型改回 Codex 和图片序列，随后移除服务商密钥。
+
+## PlayMix 项目同步与回调
+
+首次启动自动应用 Alembic `0004_production`，保留旧任务的审核记录。升级前备份工作区与密钥。同步默认关闭。管理员进入对应项目的 PlayMix 页面启用凭据，保存只显示一次的访问令牌和签名密钥。令牌仅用于拉取该项目发布内容。签名密钥单独交给回调接收端，使用与供应商凭据相同的服务端密钥加密存储。禁止将两项凭据放入前端、游戏包或仓库。
+
+在受信任的构建机设置环境变量 `PLAYMIX_TOKEN`。在仓库根目录运行以下命令，将项目 ID、工作台地址和输出目录替换为实际值。远程使用 HTTPS，省略 `--interval` 可执行单次同步。
+
+```bash
+"$HOME/.codex/venvs/agent-sprite-forge/bin/forge-python" studio/sync_playmix.py \
+  --url http://127.0.0.1:8765 --project default --output ./assets --interval 30
+```
+
+- 读取 `GET /api/playmix/{project}/manifest`，携带 `Authorization: Bearer <项目令牌>`。协议版本为 `studio.playmix.v1`。每个素材家族仅发布版本号最高的已确认版本。未审核的新版不会覆盖已发布的旧版。
+- 通过同一凭据读取 `GET /api/playmix/{project}/files/{id}.png`。客户端校验 SHA-256，按差异下载并原子替换 `GameArtStudio/{project}/index.json`。游戏侧应以清单的 `assets` 为准，按 `family` 关联资源，按 `file` 定位 PNG，依据 `cols`、`rows`、`count`、`fps` 播放行优先的帧。历史文件保留。撤销凭据会阻止后续拉取，已下载的副本仍在本地。
+- 按需为 API 和 Worker 设置 `STUDIO_PLAYMIX_CALLBACK` 并重启。接收地址由部署人员统一设置，支持 HTTPS 和本机回环 HTTP。启用凭据后新发生的事件才进入记录。未配置地址时只记录，过去记录不会补发。回调包含 `eventId`、`project`、`event`、`time` 以及相关任务或素材 ID。任务事件为 `job.done`、`job.failed`，审核事件为 `asset.submitted`、`asset.revise`、`asset.accepted`、`asset.pending`。
+- 校验请求头 `X-Studio-Time` 的毫秒时间戳和 `X-Studio-Signature`。后者为 HMAC-SHA256 十六进制摘要，输入为时间戳、英文句点和原始请求体拼接的字节。可复用 `studio/sync_playmix.py` 中的 `verify_callback`，允许五分钟时差。按项目选取密钥，验签后按 `eventId` 去重，成功返回 2xx。失败最多尝试 5 次。事件可重复或乱序，收到变更后重新读取清单。
+- 测试覆盖本机回调验签、增量拉取、切版、撤销和项目权限。实际游戏的清单加载逻辑由目标工程接入。
