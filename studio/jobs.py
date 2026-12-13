@@ -10,8 +10,12 @@ import zipfile
 import forge
 import media
 import motion
+import storage
+import workflows
 import world
-from PIL import Image, ImageOps
+from database import assets, jobs
+from database import preferences as settings
+from sqlalchemy import select
 
 LOCAL = {"map", "video", "fx"}
 MODES = {"scene": ("ai", "map"), "animation": ("ai", "video"), "effect": ("sequence", "fx", "ai")}
@@ -23,14 +27,6 @@ PREFERENCES = {
 }
 
 
-def schema(conn):
-    conn.execute("CREATE TABLE IF NOT EXISTS preferences (id INTEGER PRIMARY KEY, config TEXT)")
-    existing = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
-    for col in ("batch", "parent", "stage", "product"):
-        if col not in existing:
-            conn.execute(f"ALTER TABLE jobs ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
-
-
 def preferences(conn, update=None):
     if update is not None:
         forge.check_models(update["imageModel"], update["videoModel"])
@@ -38,8 +34,9 @@ def preferences(conn, update=None):
             raise ValueError("请选择支持的特效方式")
         cfg = {k: update[k] for k in PREFERENCES}
         cfg["fps"] = media.bounded(cfg["fps"], 4, 24)
-        conn.execute("INSERT OR REPLACE INTO preferences VALUES(1,?)", (json.dumps(cfg),))
-    row = conn.execute("SELECT config FROM preferences WHERE id=1").fetchone()
+        conn.execute(settings.delete().where(settings.c.id == 1))
+        conn.execute(settings.insert().values(id=1, config=json.dumps(cfg)))
+    row = conn.execute(select(settings.c.config).where(settings.c.id == 1)).first()
     return json.loads(row[0]) if row else PREFERENCES.copy()
 
 
@@ -87,7 +84,7 @@ def normalize(item, config):
     return spec
 
 
-def enqueue(conn, data, root, logged_in):
+def enqueue(conn, data, root, logged_in, project="default"):
     items = data["items"]
     if not isinstance(items, list) or not 1 <= len(items) <= 12:
         raise ValueError("一次可提交 1 至 12 个任务")
@@ -96,12 +93,36 @@ def enqueue(conn, data, root, logged_in):
     if any(s["mode"] not in LOCAL for s in specs) and not logged_in():
         raise ValueError("请先在本机使用 ChatGPT 登录 Codex")
     reference = media.read(media.decode(data["reference"])) if data.get("reference") else None
+    prior = ""
+    if reference and data.get("referenceId"):
+        found = (
+            conn.execute(
+                select(jobs.c.id, jobs.c.asset)
+                .join(assets, jobs.c.asset == assets.c.id)
+                .where(
+                    jobs.c.project == project,
+                    jobs.c.asset == data["referenceId"],
+                    jobs.c.kind == "character",
+                    jobs.c.status == "done",
+                    assets.c.trashed == 0,
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if (
+            found
+            and media.decode(data["reference"])
+            == storage.cached(root, root / (found["asset"] + ".png")).read_bytes()
+        ):
+            prior = found["id"]
     video = media.decode(data["video"]) if data.get("video") else None
     batch = uuid.uuid4().hex if len(items) > 1 or data.get("batch") else ""
     specs.sort(key=lambda s: s["kind"] != "character")
     parent = ""
     ids = []
-    for spec in specs:
+    created = int(time.time() * 1000)
+    for position, spec in enumerate(specs):
         uid = uuid.uuid4().hex
         kind, mode = spec["kind"], spec["mode"]
         if mode == "video" and (len(items) != 1 or not video):
@@ -110,17 +131,28 @@ def enqueue(conn, data, root, logged_in):
             raise ValueError("请上传地图底图")
         if kind == "character" and not parent:
             parent = uid
-        linked = parent if kind == "animation" and mode == "ai" else ""
+        linked = (parent or prior) if kind == "animation" and mode == "ai" else ""
         if kind == "animation" and mode == "ai" and not (reference or linked):
             raise ValueError("请上传角色图或在同批次生成角色")
         if not spec["prompt"] and reference is None and mode not in LOCAL and not linked:
             raise ValueError("请输入描述或选择参考图")
         name = spec["name"][:48] or spec["prompt"][:16] or media.KINDS[kind]
+        spec["hasReference"] = bool(reference and mode not in ("video", "fx") and not linked)
         ids.append(uid)
         conn.execute(
-            """INSERT INTO jobs(id,name,kind,spec,status,error,created,batch,parent)
-                        VALUES(?,?,?,?,'queued','',?,?,?)""",
-            (uid, name, kind, json.dumps(spec, ensure_ascii=False), int(time.time() * 1000), batch, linked),
+            jobs.insert().values(
+                id=uid,
+                name=name,
+                kind=kind,
+                spec=json.dumps(spec, ensure_ascii=False),
+                status="queued",
+                error="",
+                created=created,
+                batch=batch,
+                parent=linked,
+                position=position,
+                project=project,
+            )
         )
     for uid, spec in zip(ids, specs, strict=True):
         folder = root / uid
@@ -129,25 +161,34 @@ def enqueue(conn, data, root, logged_in):
             reference.save(folder / "reference.png")
         if spec["mode"] == "video":
             (folder / "input").write_bytes(video)
+        storage.publish(root, folder)
     return {"ids": ids, "batch": batch}
 
 
-def retry(conn, uid):
-    row = conn.execute("SELECT status FROM jobs WHERE id=?", (uid,)).fetchone()
-    if not row or row[0] not in ("failed", "cancelled"):
+def retry(conn, uid, project="default"):
+    updated = conn.execute(
+        jobs.update()
+        .where(jobs.c.project == project, jobs.c.id == uid, jobs.c.status.in_(("failed", "cancelled")))
+        .values(status="queued", error="", stage="", cancel_requested=0)
+    )
+    if not updated.rowcount:
         raise ValueError("该任务无法重试")
-    conn.execute("UPDATE jobs SET status='queued',error='',stage='' WHERE id=?", (uid,))
     conn.execute(
-        "UPDATE jobs SET status='queued',error='',stage='' WHERE parent=? AND status='failed' AND stage='blocked'",
-        (uid,),
+        jobs.update()
+        .where(
+            jobs.c.parent == uid,
+            jobs.c.project == project,
+            jobs.c.status == "failed",
+            jobs.c.stage == "blocked",
+        )
+        .values(status="queued", error="", stage="", cancel_requested=0)
     )
     return {"ids": [uid]}
 
 
-def produce(root, job, spec, stage, logged_in):
+def produce(root, job, spec, stage, logged_in, master=None):
     folder = root / job["id"]
     mode = spec["mode"]
-    kind = spec["kind"]
     out = folder / uuid.uuid4().hex
     out.mkdir()
     if mode not in LOCAL and not logged_in():
@@ -156,6 +197,14 @@ def produce(root, job, spec, stage, logged_in):
         shutil.copyfile(folder / "reference.png", out / "reference.png")
     deliver = out / "deliver"
     deliver.mkdir()
+    if master is not None:
+        shutil.copytree(master, out / "master")
+    with workflows.tracking(spec, deliver):
+        return _build(root, job, spec, stage, folder, out, deliver)
+
+
+def _build(root, job, spec, stage, folder, out, deliver):
+    mode, kind = spec["mode"], spec["kind"]
     if mode == "fx":
         stage("烘焙粒子与运行时")
         frames = motion.fx(spec, deliver)
@@ -166,12 +215,7 @@ def produce(root, job, spec, stage, logged_in):
     elif mode == "map":
         stage("读取已有底图")
         im = media.read((out / "reference.png").read_bytes())
-        result = (
-            ImageOps.fit(im, tuple(map(int, spec["size"].split("x"))), method=Image.Resampling.LANCZOS),
-            1,
-            1,
-            1,
-        )
+        result = im, 1, 1, 1
     else:
         stage("Codex 生成中")
         if spec.get("cells"):
@@ -206,23 +250,35 @@ def produce(root, job, spec, stage, logged_in):
         "rows": rows,
         "count": count,
         "fps": spec["fps"],
-        "prompt": media.brief(spec),
+        "prompt": (out / "prompt.txt").read_text(encoding="utf8")
+        if (out / "prompt.txt").exists()
+        else media.brief(spec),
         "review": "needs-visual-review",
     }
     forge.write(deliver / "asset.json", write_manifest)
     return result, source, str(deliver.relative_to(root))
 
 
-def archive(conn, root, uid, group, stream):
-    query = "batch" if group else "id"
-    records = conn.execute(f"SELECT * FROM jobs WHERE {query}=? ORDER BY rowid", (uid,)).fetchall()
+def archive(conn, root, uid, group, stream, project="default"):
+    query = jobs.c.batch if group else jobs.c.id
+    records = (
+        conn.execute(
+            select(jobs)
+            .where(query == uid, jobs.c.project == project)
+            .order_by(jobs.c.created, jobs.c.position)
+        )
+        .mappings()
+        .all()
+    )
     if not records or any(r["status"] != "done" or not r["product"] for r in records):
         raise ValueError("请在资源全部完成后下载")
     with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED, compresslevel=2) as z:
         index = []
         for i, r in enumerate(records):
-            base = root / r["product"]
+            base = storage.product(root, r["product"])
             prefix = f"{i + 1:02d}-{r['kind']}/" if group else ""
+            if r["review"]:
+                z.writestr(prefix + "studio-review.json", r["review"])
             for path in base.rglob("*"):
                 if path.is_file() and not path.is_symlink():
                     z.write(path, prefix + path.relative_to(base).as_posix())

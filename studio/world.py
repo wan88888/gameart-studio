@@ -2,8 +2,10 @@
 
 from collections import deque
 
+import numpy as np
 from forge import MAP, run, write
 from PIL import Image, ImageOps
+from sprites import forge_core
 
 TILE = 64
 COLORS = {"g": "#83b36a", "p": "#e7be82", "b": "#5f5965", "w": "#5d9fd8", "s": "#e7be82", "e": "#e7be82"}
@@ -68,6 +70,41 @@ def repeatable(im, out):
     tile.paste(half, (0, 0))
     tile.paste(ImageOps.flip(half), (0, 512))
     tile.save(out / "tile.png")
+    # A mirror duplicates the last sample at the joint. For the engine tile,
+    # reflect only the 63 interior samples and choose a natural wrap on each axis.
+    patch = np.asarray(im.convert("RGB").resize((65, 65), Image.Resampling.LANCZOS))
+    repeat = np.pad(patch, ((0, 63), (0, 63), (0, 0)), mode="reflect")
+    for axis in (1, 0):
+        for shift in range(64):
+            shifted = np.roll(repeat, shift, axis=axis)
+            check = shifted if axis else shifted.swapaxes(0, 1)
+            if (
+                forge_core.edge_seam_report(check, check, gate=1.25)["verdict"]
+                not in forge_core.EDGE_SEAM_DEFECTS
+            ):
+                repeat = shifted
+                break
+    Image.fromarray(repeat).save(out / "engine-tile.png")
+    run(
+        MAP,
+        "extract_terrain_tiles",
+        "--input",
+        out / "engine-tile.png",
+        "--rows",
+        1,
+        "--cols",
+        1,
+        "--terrain-row",
+        "ground=0",
+        "--tile-size",
+        128,
+        "--edge-policy",
+        "seamless",
+        "--background-mode",
+        "opaque",
+        "--output-dir",
+        out / "tiles",
+    )
     review = Image.new("RGBA", (2048, 2048))
     for x in (0, 1024):
         for y in (0, 1024):
@@ -79,6 +116,22 @@ def repeatable(im, out):
 
 
 def build(im, spec, out):
+    im.save(out.parent / "plate.png")
+    run(
+        MAP,
+        "conform_background",
+        "conform",
+        "--input",
+        out.parent / "plate.png",
+        "--size",
+        spec["size"],
+        "--mode",
+        "cover",
+        "--output-dir",
+        out / "base",
+    )
+    with Image.open(out / "base/background.png") as base:
+        im = base.convert("RGBA")
     if spec["view"] == "无缝地形":
         return repeatable(im, out)
     if not spec.get("cells"):
@@ -138,5 +191,9 @@ def build(im, spec, out):
     run(MAP, "map_nav", "check", "--bundle", bundle, "--output-dir", board / "navigation")
     run(MAP, "export_tiled", "export", "--bundle", bundle, "--output-dir", out / "tiled")
     run(MAP, "export_godot", "--bundle", bundle, "--output-dir", out / "godot")
+    # LDtk only takes one background; keep the other exports layered.
+    flat = {**draft, "layers": [{"name": "base", "kind": "image", "image": "base/background.png"}]}
+    ldtk = write(out / "ldtk-source.json", flat)
+    run(MAP, "export_ldtk", "--bundle", ldtk, "--output-dir", out / "ldtk")
     run(MAP, "build_scene_preview", "--bundle", bundle, "--output-dir", out / "preview")
     return im, 1, 1, 1

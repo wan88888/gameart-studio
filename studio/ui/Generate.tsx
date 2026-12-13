@@ -74,6 +74,7 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
   const [name, setName] = useState('')
   const [size, setSize] = useState(page === 'scene' ? layoutSize : animation ? '1536x1024' : '1024x1024')
   const [reference, setRef] = useState('')
+  const [referenceId, setReferenceId] = useState('')
   const [picker, setPicker] = useState(false)
   const [busy, setBusy] = useState(false)
   const [choices, choose] = useState(['character', 'item', 'scene', 'effect', 'ui', 'animation'])
@@ -82,6 +83,7 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
   async function useAsset(a: Asset) {
     try {
       setRef(await source(a))
+      setReferenceId(a.id)
     } catch (e) {
       ctx.notify((e as Error).message)
     }
@@ -155,6 +157,7 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
       await request('generate', {
         items,
         reference: clip || particle ? '' : reference,
+        referenceId,
         video: clip ? video : '',
         batch,
       })
@@ -332,13 +335,23 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
                   pick={async (files) => {
                     try {
                       setRef(await dataURL(files[0]))
+                      setReferenceId('')
                     } catch (e) {
                       ctx.notify((e as Error).message)
                     }
                   }}
                 />
+                {animation && (
+                  <small>请使用透明或纯色背景的全身图。复杂背景可先用「角色生成」提取原画。</small>
+                )}
                 {reference && (
-                  <button className="link" onClick={() => setRef('')}>
+                  <button
+                    className="link"
+                    onClick={() => {
+                      setRef('')
+                      setReferenceId('')
+                    }}
+                  >
                     移除图片
                   </button>
                 )}
@@ -405,6 +418,7 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
                 <select value={style} onChange={(e) => setStyle(e.target.value)}>
                   {[
                     '像素风',
+                    '欧美卡通',
                     '日系动漫',
                     'Q 版卡通',
                     '手绘水彩',
@@ -491,7 +505,11 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
               ? 'Codex · ' + calls + ' 次图片生成。描述和参考图会发送至 Codex，使用本机 ChatGPT 订阅额度。'
               : '在本机处理，不调用图片或视频模型。'}
           </small>
-          <button className="btn primary" disabled={busy || !catalog} onClick={submit}>
+          <button
+            className="btn primary"
+            disabled={busy || !catalog || ctx.role === 'viewer'}
+            onClick={submit}
+          >
             {busy ? <LoaderCircle className="spin" /> : <Sparkles />}
             {batch ? '批量生成' : clip ? '处理视频' : localMap ? '构建地图资源' : '开始生成'}
             {count > 1 ? ' · ' + count : ''}
@@ -518,7 +536,7 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
                 : animation
                   ? '待机、行走和奔跑按循环处理，跳跃、施法和受击按单次动作处理。AI 路径绘制六帧动作，生成图集、GIF、透明 WebM 和引擎清单。请检查帧间连贯性。'
                   : map
-                    ? '按网格拆分地面、道路、水域和障碍。导出分层 PNG、碰撞和导航、Tiled、Godot 与可试玩网页。请核对画面与格子是否吻合。'
+                    ? '按网格拆分地面、道路、水域和障碍。导出分层 PNG、碰撞和导航、Tiled、Godot、LDtk 与可试玩网页。请核对画面与格子是否吻合。'
                     : page === 'scene' && view === '无缝地形'
                       ? '镜像拼接为 1024 × 1024 的四向平铺纹理，资源包内附重复效果预览。'
                       : particle
@@ -610,6 +628,18 @@ export function Queue({ ctx }: { ctx: Context }) {
                     {kinds[j.kind]} · {clock(j.created)} {j.batch && ' · 同批 ' + j.batch.slice(0, 6)}{' '}
                     {j.parent && ' · 关联角色'} {j.stage && j.stage !== 'blocked' && ' · ' + j.stage}
                   </small>
+                  {j.qc && (
+                    <small>
+                      {j.qc === 'fail' ? (
+                        <span className="error">质检未通过 · </span>
+                      ) : j.qc === 'warn' ? (
+                        '质检有提示 · '
+                      ) : (
+                        ''
+                      )}
+                      {j.verdict === 'accepted' ? '已确认' : j.verdict === 'revise' ? '需修改' : '待人工确认'}
+                    </small>
+                  )}
                   {j.packaged ? <Bundle job={j} ctx={ctx} /> : null}
                   {j.error && <small className="error">{j.error}</small>}
                 </div>
@@ -628,13 +658,20 @@ export function Queue({ ctx }: { ctx: Context }) {
                     查看素材
                   </button>
                 ) : (
-                  j.status !== 'running' && (
+                  j.status !== 'done' &&
+                  ctx.role !== 'viewer' && (
                     <button
                       className="btn"
-                      disabled={busy}
-                      onClick={() => action(j.status === 'queued' ? 'cancel' : 'retry', j.id)}
+                      disabled={busy || !!j.cancel_requested}
+                      onClick={() =>
+                        action(['queued', 'running'].includes(j.status) ? 'cancel' : 'retry', j.id)
+                      }
                     >
-                      {j.status === 'queued' ? '取消任务' : '重新提交'}
+                      {j.cancel_requested
+                        ? '停止中'
+                        : ['queued', 'running'].includes(j.status)
+                          ? '取消任务'
+                          : '重新提交'}
                     </button>
                   )
                 )}

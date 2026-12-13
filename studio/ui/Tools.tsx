@@ -1,3 +1,4 @@
+import { SpritePreview } from './SpritePreview'
 import { useEffect, useState } from 'react'
 import {
   Archive,
@@ -169,7 +170,7 @@ export function Tools({ ctx, page }: { ctx: Context; page: string }) {
       })
       if (!res.ok) throw Error((await res.json()).error)
       const blob = URL.createObjectURL(await res.blob())
-      download(blob, name + '.' + op)
+      download(blob, name + (op === 'engine' ? '-engine.zip' : '.' + op))
       setTimeout(() => URL.revokeObjectURL(blob), 10000)
     })
   }
@@ -371,20 +372,7 @@ export function Tools({ ctx, page }: { ctx: Context; page: string }) {
             ) : !url ? (
               <div className="empty">上传素材后在这里预览</div>
             ) : preview && valid ? (
-              <div
-                className="frame"
-                style={{
-                  aspectRatio: fw + '/' + fh,
-                  width: 'min(90%, ' + (390 * fw) / fh + 'px)',
-                  backgroundImage: 'url(' + url + ')',
-                  backgroundSize: (dims[0] / fw) * 100 + '% ' + (dims[1] / fh) * 100 + '%',
-                  backgroundPosition:
-                    (((frame % cols) * fw) / Math.max(1, dims[0] - fw)) * 100 +
-                    '% ' +
-                    ((Math.floor(frame / cols) * fh) / Math.max(1, dims[1] - fh)) * 100 +
-                    '%',
-                }}
-              />
+              <SpritePreview url={url} fw={fw} fh={fh} cols={cols} frame={frame} />
             ) : (
               <div
                 className="sheet"
@@ -432,7 +420,7 @@ export function Tools({ ctx, page }: { ctx: Context; page: string }) {
           )}
           {url && valid && !dirty && !busy && (
             <div className="row wrap">
-              {origin && (
+              {origin && ctx.role !== 'viewer' && (
                 <button className="btn primary" onClick={() => save(true)}>
                   <Save />
                   保存新版本
@@ -444,6 +432,12 @@ export function Tools({ ctx, page }: { ctx: Context; page: string }) {
               {!process && (
                 <button className="btn" onClick={() => output('zip')}>
                   {merge ? <Archive /> : <Scissors />}切图打包
+                </button>
+              )}
+              {!process && (
+                <button className="btn" onClick={() => output('engine')}>
+                  <Archive />
+                  导出 Godot / Aseprite
                 </button>
               )}
               {preview ? (

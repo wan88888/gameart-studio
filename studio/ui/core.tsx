@@ -133,6 +133,9 @@ export type Asset = Grid & {
   created: number
 }
 export type Job = {
+  qc: '' | 'clear' | 'warn' | 'fail'
+  verdict: 'pending' | 'accepted' | 'revise' | null
+  cancel_requested: number
   packaged: number
   stage: string
   mode: string
@@ -150,6 +153,7 @@ export type Job = {
   created: number
 }
 export type Context = {
+  role: 'admin' | 'editor' | 'viewer'
   assets: Asset[]
   jobs: Job[]
   go: (id: string, input?: Asset) => void
@@ -159,7 +163,11 @@ export type Context = {
   notify: (msg: string) => void
   input?: Asset
 }
-export const file = (a: Asset, thumb = false) => '/api/file/' + a.id + (thumb ? '.webp' : '.png')
+export const activeProject = sessionStorage.getItem('studio-project') || 'default'
+export function api(path: string) {
+  return '/api/' + path + (activeProject === 'default' ? '' : '?project=' + encodeURIComponent(activeProject))
+}
+export const file = (a: Asset, thumb = false) => api('file/' + a.id + (thumb ? '.webp' : '.png'))
 export const latest = (all: Asset[]) => {
   const seen = new Set<string>()
   return all.filter((a) => !seen.has(a.family) && seen.add(a.family))
@@ -173,11 +181,16 @@ export const clock = (stamp: number) =>
   })
 export async function request<T>(path: string, data?: unknown): Promise<T> {
   const response = await fetch(
-    '/api/' + path,
+    api(path),
     data
       ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
       : {},
   )
+  if (response.status === 401 && path !== 'login') window.dispatchEvent(new Event('studio-expired'))
+  if (response.status === 404 && path === 'state' && activeProject !== 'default') {
+    sessionStorage.removeItem('studio-project')
+    location.reload()
+  }
   if (!response.ok) throw Error((await response.json()).error || '请求失败，请重试')
   return response.json()
 }
@@ -301,7 +314,7 @@ export function Gallery({ items, ctx, pick }: { items: Asset[]; ctx: Context; pi
               <small>{kinds[a.kind]}</small>
             </div>
           </button>
-          {!pick && (
+          {!pick && ctx.role !== 'viewer' && (
             <button
               aria-label={a.star ? '取消收藏' : '收藏'}
               className={'heart ' + (a.star ? 'liked' : '')}

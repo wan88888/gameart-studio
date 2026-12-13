@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { RefreshCw, Save, Download, RotateCcw, Check, ShieldCheck, LockKeyhole } from 'lucide-react'
-import { type Context, type Job, request, download } from './core'
+import { api, type Context, type Job, request, download } from './core'
 
 export const effects = ['sequence', 'fx', 'ai']
 export const effectNames = ['AI 动态序列', '程序化粒子', 'AI 单张特效']
@@ -101,7 +101,11 @@ export function Models({ ctx }: { ctx: Context }) {
               </select>
             </label>
             <Fps value={config.fps} set={(fps) => edit({ ...config, fps })} />
-            <button className="btn primary" disabled={loading || !state.codex} onClick={save}>
+            <button
+              className="btn primary"
+              disabled={loading || !state.codex || ctx.role !== 'admin'}
+              onClick={save}
+            >
               <Save />
               保存设置
             </button>
@@ -247,7 +251,7 @@ export function Bundle({ job, ctx }: { job: Job; ctx: Context }) {
   return (
     <div className="row wrap">
       {job.packaged ? (
-        <button className="btn" onClick={() => download('/api/bundle/' + job.id, job.name + '.zip')}>
+        <button className="btn" onClick={() => download(api('bundle/' + job.id), job.name + '.zip')}>
           <Download />
           资源包
         </button>
@@ -256,7 +260,7 @@ export function Bundle({ job, ctx }: { job: Job; ctx: Context }) {
         <button
           className="btn"
           onClick={() =>
-            download('/api/collection/' + job.batch, '整套素材-' + job.batch.slice(0, 6) + '.zip')
+            download(api('collection/' + job.batch), '整套素材-' + job.batch.slice(0, 6) + '.zip')
           }
         >
           <Download />
@@ -264,7 +268,7 @@ export function Bundle({ job, ctx }: { job: Job; ctx: Context }) {
         </button>
       )}
       {job.packaged && job.cells ? (
-        <button className="btn" onClick={() => window.open('/api/preview/' + job.id, '_blank', 'noopener')}>
+        <button className="btn" onClick={() => window.open(api('preview/' + job.id), '_blank', 'noopener')}>
           试玩地图
         </button>
       ) : null}

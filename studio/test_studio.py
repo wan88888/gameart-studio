@@ -9,6 +9,7 @@ from unittest.mock import patch
 import media
 import server
 from PIL import Image
+from test_platform import sandbox
 
 
 class MediaTests(unittest.TestCase):
@@ -52,6 +53,7 @@ class MediaTests(unittest.TestCase):
 
 class StoreTests(unittest.TestCase):
     def setUp(self):
+        sandbox(self)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         original = server.DATA
@@ -72,7 +74,9 @@ class StoreTests(unittest.TestCase):
         with server.db() as db:
             server.change(db, "save", {**data, "family": uid})
         with server.db() as db:
-            versions = db.execute("SELECT version,star FROM assets WHERE family=? ORDER BY version", (uid,))
+            versions = db.exec_driver_sql(
+                "SELECT version,star FROM assets WHERE family=? ORDER BY version", (uid,)
+            )
             self.assertEqual([tuple(v) for v in versions], [(1, 1), (2, 1)])
 
     @patch("server.logged_in", return_value=True)
@@ -81,7 +85,9 @@ class StoreTests(unittest.TestCase):
         with server.db() as db:
             ids = server.enqueue(db, {"items": [item, {**item, "kind": "character"}]})["ids"]
             server.change(db, "cancel", {"id": ids[0]})
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM jobs WHERE status='queued'").fetchone()[0], 1)
+            self.assertEqual(
+                db.exec_driver_sql("SELECT COUNT(*) FROM jobs WHERE status='queued'").fetchone()[0], 1
+            )
             with self.assertRaises(ValueError):
                 server.enqueue(db, {"items": [{**item, "kind": "animation"}]})
         with patch("media.subprocess.run") as runner:

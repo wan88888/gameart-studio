@@ -13,13 +13,11 @@ import {
   PanelLeft,
   Plus,
   Search,
-  Settings2,
   X,
 } from 'lucide-react'
 import {
   type Asset,
   type Context,
-  type Job,
   Dialog,
   Upload,
   Creators,
@@ -42,7 +40,10 @@ import {
 import { Bundle, Models } from './Production'
 import { Generate, Queue } from './Generate'
 import { Tools } from './Tools'
+import { ProductionReview } from './Review'
 import './style.css'
+import { Gate, WorkspaceDialog, type Workspace, type Actor } from './Workspace'
+import { activeProject } from './core'
 
 function Library({ ctx, query, importFile }: { ctx: Context; query: string; importFile: () => void }) {
   const [kind, setKind] = useState('')
@@ -62,7 +63,7 @@ function Library({ ctx, query, importFile }: { ctx: Context; query: string; impo
             <Heart />
             我的收藏
           </button>
-          <button className="btn primary" onClick={importFile}>
+          <button className="btn primary" disabled={ctx.role === 'viewer'} onClick={importFile}>
             <Plus />
             导入素材
           </button>
@@ -96,6 +97,7 @@ function Details({ ctx, a, close }: { ctx: Context; a: Asset; close: () => void 
               {kinds[a.kind]} · {a.width} × {a.height}
             </h3>
             <button
+              disabled={ctx.role === 'viewer'}
               aria-label="收藏"
               className={'icon ' + (a.star ? 'liked' : '')}
               onClick={() => ctx.star(a)}
@@ -116,6 +118,9 @@ function Details({ ctx, a, close }: { ctx: Context; a: Asset; close: () => void 
             {a.count > 1 ? ' · ' + a.count + ' 帧' : ''}
           </small>
           {job && <Bundle ctx={ctx} job={job} />}
+          {!!job?.packaged && (
+            <ProductionReview readonly={ctx.role === 'viewer'} key={job.id} job={job} refresh={ctx.refresh} />
+          )}
           {a.kind === 'scene' && (
             <button className="btn" onClick={() => ctx.go('scene', a)}>
               编辑地形与碰撞
@@ -147,6 +152,25 @@ function Details({ ctx, a, close }: { ctx: Context; a: Asset; close: () => void 
               作为参考图
             </button>
           </div>
+          {ctx.role !== 'viewer' && (
+            <button
+              className="link"
+              onClick={async () => {
+                if (!window.confirm('将「' + a.name + '」及全部版本移入回收站？可在工作区管理中恢复。'))
+                  return
+                try {
+                  await request('trash', { family: a.family })
+                  close()
+                  await ctx.refresh()
+                  ctx.notify('已移入回收站，可在工作区管理中恢复')
+                } catch (e) {
+                  ctx.notify((e as Error).message)
+                }
+              }}
+            >
+              移入回收站
+            </button>
+          )}
           <button className="btn primary" onClick={() => ctx.go(a.count > 1 ? 'preview' : 'animation', a)}>
             {a.count > 1 ? '预览动画' : '生成动画'}
             <ChevronRight />
@@ -219,7 +243,7 @@ function Import({ ctx, close }: { ctx: Context; close: () => void }) {
 }
 
 const current = () => pages.find((p) => p.id === location.hash.slice(1))?.id || 'home'
-function App() {
+function App({ user }: { user: Actor }) {
   const [page, setPage] = useState(current)
   const [mini, collapse] = useState(false),
     [mobile, showMenu] = useState(false)
@@ -228,7 +252,15 @@ function App() {
   const [detail, setDetail] = useState('')
   const [input, setInput] = useState<Asset>()
   const [toast, message] = useState('')
-  const [state, update] = useState<{ assets: Asset[]; jobs: Job[] }>({ assets: [], jobs: [] })
+  const [state, update] = useState<Workspace>({
+    assets: [],
+    jobs: [],
+    trash: [],
+    projects: [],
+    queue: 'local',
+  })
+  const [online, connect] = useState(false)
+  const sequence = useRef(0)
   const searchRef = useRef<HTMLInputElement>(null)
   const timer = useRef<number>(0)
   function notify(msg: string) {
@@ -238,7 +270,9 @@ function App() {
   }
   async function refresh() {
     try {
-      update(await request('state'))
+      const ticket = ++sequence.current
+      const next = await request<Workspace>('state')
+      if (ticket === sequence.current) update(next)
     } catch {
       notify('无法连接本地服务，请确认工作台已启动')
     }
@@ -271,9 +305,38 @@ function App() {
   }, [])
   const active = state.jobs.filter((j) => ['queued', 'running'].includes(j.status)).length
   useEffect(() => {
+    let live = true,
+      retry = 0,
+      ws: WebSocket
+    function subscribe() {
+      ws = new WebSocket(
+        (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/events',
+      )
+      ws.onmessage = () => {
+        if (live) {
+          connect(true)
+          void refresh()
+        }
+      }
+      ws.onclose = (e) => {
+        if (!live) return
+        connect(false)
+        if (e.code === 4401) window.dispatchEvent(new Event('studio-expired'))
+        else retry = window.setTimeout(subscribe, 4000)
+      }
+    }
+    subscribe()
+    return () => {
+      live = false
+      window.clearTimeout(retry)
+      ws.close()
+    }
+  }, [])
+  useEffect(() => {
+    if (online) return
     const id = setInterval(refresh, active ? 2500 : 20000)
     return () => clearInterval(id)
-  }, [active])
+  }, [active, online])
   function go(id: string, a?: Asset) {
     if (page !== id) history.pushState(null, '', '#' + id)
     setPage(id)
@@ -285,6 +348,7 @@ function App() {
   }
   const ctx: Context = {
     ...state,
+    role: user.role,
     go,
     notify,
     refresh,
@@ -389,8 +453,14 @@ function App() {
               <CircleHelp />
             </button>
             <em />
-            <button className="avatar" aria-label="本地工作区" onClick={() => open('profile')}>
+            <button
+              className="avatar"
+              aria-label="工作区管理"
+              title="工作区管理"
+              onClick={() => open('profile')}
+            >
               <img src="/art/sample-0.webp" alt="" />
+              <span className="project-name">{state.projects.find((p) => p.id === activeProject)?.name}</span>
               <ChevronDown />
             </button>
           </div>
@@ -419,22 +489,7 @@ function App() {
       {modal === 'import' && <Import ctx={ctx} close={close} />}
       {modal === 'detail' && selected && <Details ctx={ctx} a={selected} close={close} />}
       {modal === 'profile' && (
-        <Dialog title="本地工作区" close={close}>
-          <div className="stack">
-            <p>
-              本机共 {latest(state.assets).length} 份素材，{active}{' '}
-              个生成任务正在进行。素材和历史版本保存在项目的 outputs/workbench 目录。
-            </p>
-            <button className="btn" onClick={() => go('library')}>
-              <FolderOpen />
-              打开素材库
-            </button>
-            <button className="btn" onClick={() => go('models')}>
-              <Settings2 />
-              模型管理
-            </button>
-          </div>
-        </Dialog>
+        <WorkspaceDialog state={state} user={user} close={close} refresh={refresh} online={online} />
       )}
       {modal === 'help' && (
         <Dialog title="使用指南" close={close}>
@@ -477,4 +532,4 @@ function App() {
     </div>
   )
 }
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(<Gate>{(user) => <App user={user} />}</Gate>)

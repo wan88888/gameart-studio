@@ -1,3 +1,8 @@
+@layer theme, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+@source "./";
+
 :root {
   font-family:
     Inter,
@@ -1515,5 +1520,129 @@ body:has(dialog[open]) {
   }
   .job .grow > .row .btn {
     padding: 4px 6px;
+  }
+}
+.review {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fafafa;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.review summary {
+  cursor: pointer;
+}
+.review > summary {
+  display: flex;
+  align-items: center;
+  padding: 12px;
+  gap: 7px;
+  font-weight: 600;
+}
+.review > summary::-webkit-details-marker {
+  display: none;
+}
+.review > summary span {
+  margin-left: auto;
+  font-weight: 400;
+}
+.review > summary svg {
+  width: 17px;
+}
+.review[open] > summary svg:last-child {
+  transform: rotate(180deg);
+}
+.review > .stack {
+  border-top: 1px solid var(--line);
+  padding: 14px;
+}
+.review :is(ol, ul) {
+  padding-left: 19px;
+  margin: 0;
+  color: #535663;
+  line-height: 1.75;
+}
+.review pre {
+  white-space: pre-wrap;
+  font-size: 12px;
+  max-height: 180px;
+  overflow: auto;
+}
+.review .btn {
+  font-size: 13px;
+  padding: 6px 10px;
+}
+
+.login-stage {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  background: linear-gradient(135deg, #fff4e7, #f4f7ff);
+}
+.login-stage form {
+  width: min(400px, 92vw);
+  box-shadow: 0 20px 70px #45312410;
+}
+.sprite-view {
+  width: 100%;
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 435px;
+  padding-bottom: 40px;
+}
+.sprite-options {
+  position: absolute;
+  bottom: 6px;
+  display: flex;
+  align-items: center;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  gap: 4px;
+  padding: 3px 6px;
+}
+.sprite-options select {
+  width: auto;
+  height: 30px;
+  padding: 0 6px;
+  font-size: 13px;
+}
+.sprite-options .selected {
+  color: var(--deep);
+  background: var(--peach);
+}
+.frame {
+  position: relative;
+}
+.frame canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  image-rendering: pixelated;
+}
+.show-pivot:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, transparent calc(50% - 0.5px), #fa692d 50%, transparent calc(50% + 0.5px)),
+    linear-gradient(transparent calc(50% - 0.5px), #fa692d 50%, transparent calc(50% + 0.5px));
+}
+.project-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 112px;
+  font-size: 13px;
+  margin-left: 7px;
+}
+@media (max-width: 980px) {
+  .project-name {
+    display: none;
+  }
+  .sprite-view {
+    min-height: 310px;
   }
 }

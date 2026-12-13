@@ -1,6 +1,8 @@
 """Explicit adapters to the repository's Forge tools. No provider fallback."""
 
+import hashlib
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -23,11 +25,14 @@ def load(path):
 
 
 def run(skill, name, *args, timeout=150):
+    from workflows import record
+
     program = SKILLS / skill / "scripts" / (name + ".py")
     try:
         result = subprocess.run(
             [str(LAUNCHER), str(program), *map(str, args)],
             cwd=ROOT,
+            env={k: v for k, v in os.environ.items() if not k.startswith(("STUDIO_", "AWS_", "POSTGRES_"))},
             text=True,
             capture_output=True,
             timeout=timeout,
@@ -35,7 +40,14 @@ def run(skill, name, *args, timeout=150):
         )
     except subprocess.TimeoutExpired as exc:
         raise ValueError(f"{name} 处理超时") from exc
-    if result.returncode:
+    qc = name == "sheet_qc" and result.returncode == 4
+    record(
+        skill,
+        name + ".py",
+        args[0] if args and not str(args[0]).startswith("-") and isinstance(args[0], str) else "",
+        "review" if qc else "ok",
+    )
+    if result.returncode and not qc:
         reason = (result.stderr or result.stdout).strip().replace(str(ROOT), "项目目录")
         raise ValueError(f"{name} 未完成，{reason[-430:]}")
     return result.stdout.strip()
@@ -77,3 +89,38 @@ def check_models(image, video):
         raise ValueError("当前只允许使用已通过 ChatGPT 登录的 Codex 图片模型")
     if video != MOTION_MODE:
         raise ValueError("没有获授权的视频生成模型，请使用图片序列或导入本地视频")
+
+
+def image(folder, size, references):
+    """The sole allowed generation boundary. No auto route, retries or paid transports."""
+    argv = [
+        "image",
+        "--route",
+        "codex-cli",
+        "--prompt-file",
+        folder / "prompt.txt",
+        "--out-dir",
+        folder / "result",
+        "--size",
+        size,
+        "--timeout",
+        600,
+    ]
+    for path in references:
+        argv += ["--reference", path]
+    raw = run("generate2dmedia", "route_media", *argv, timeout=680)
+    receipt = json.loads(raw.splitlines()[-1])
+    if (
+        receipt.get("status") != "ok"
+        or receipt.get("route") != "local:codex-cli"
+        or receipt.get("kind") != "image"
+        or receipt.get("model") != IMAGE_MODEL
+        or receipt.get("estimateUsd") != 0
+    ):
+        raise ValueError("未取得 Codex 图像")
+    result = Path(receipt["artifact"]).resolve()
+    if not result.is_relative_to((folder / "result").resolve()):
+        raise ValueError("图像路径不在本次任务内")
+    if not result.is_file() or hashlib.sha256(result.read_bytes()).hexdigest() != receipt.get("sha256"):
+        raise ValueError("图像与 Codex 回执不匹配")
+    return result, {k: receipt.get(k) for k in ("route", "kind", "model", "sha256", "estimateUsd")}

@@ -5,20 +5,20 @@ import io
 import json
 import math
 import subprocess
-import sys
 import tempfile
 import zipfile
 from itertools import pairwise
 from pathlib import Path
 
+import cv2
 import forge
 import numpy as np
+import sprites
 from PIL import Image, ImageOps
-from scipy import ndimage
+from workflows import SPRITE, map_prompt, record
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "shared"))
-import forge_matte
+
 
 MAX_PIXELS = 16_777_216
 KINDS = {
@@ -75,10 +75,7 @@ def grid(spec, im):
 
 
 def slices(im, cols, rows, count):
-    w, h = im.width // cols, im.height // rows
-    for n in range(count):
-        x, y = n % cols * w, n // cols * h
-        yield im.crop((x, y, x + w, y + h))
+    return sprites.grids(im, cols, rows, count)
 
 
 def pack(frames, cols):
@@ -86,10 +83,7 @@ def pack(frames, cols):
     cols = min(len(frames), cols)
     rows = math.ceil(len(frames) / cols)
     check_size(w * cols, h * rows)
-    result = Image.new("RGBA", (w * cols, h * rows))
-    for n, im in enumerate(frames):
-        result.paste(im, (n % cols * w + (w - im.width) // 2, n // cols * h + (h - im.height) // 2))
-    return result, cols, rows, len(frames)
+    return sprites.pack(frames, cols, w, h), cols, rows, len(frames)
 
 
 def detect_grid(im):
@@ -118,62 +112,71 @@ def detect_grid(im):
 
 def process(im, spec):
     if spec.get("cutout") or spec.get("trim"):
-        data = np.asarray(im).copy()
-        rgb = data[:, :, :3]
-        limit = bounded(spec.get("tolerance", 32), 0, 180)
-        if spec.get("cutout"):
-            bg = np.median(rgb[[0, -1, 0, -1], [0, 0, -1, -1]], axis=0).astype(np.int16)
-            mask = np.max(np.abs(rgb.astype(np.int16) - bg), axis=2) <= limit
-        else:
-            mask = rgb.min(axis=2) >= 255 - limit
-        mask |= data[:, :, 3] == 0
-        edge = np.zeros_like(mask)
-        edge[[0, -1], :] = edge[:, [0, -1]] = True
-        outside = ndimage.binary_propagation(edge & mask, mask=mask)
-        data[outside] = 0
-        im = Image.fromarray(data)
-        if not im.getbbox():
-            raise ValueError("未检测到前景，请降低容差")
+        im = sprites.border_cut(im, bounded(spec.get("tolerance", 32), 0, 180), bool(spec.get("cutout")))
         if spec.get("trim"):
-            im = im.crop(im.getbbox())
+            x, y, w, h = cv2.boundingRect(np.asarray(im.getchannel("A")))
+            im = im.crop((x, y, x + w, y + h))
+
     scale = bounded(spec.get("scale", 100), 10, 400) / 100
     size = tuple(max(1, round(v * scale)) for v in im.size)
     check_size(*size)
-    return im.resize(size, Image.Resampling.NEAREST if spec.get("pixel") else Image.Resampling.LANCZOS)
+    if spec.get("pixel") and not (scale.is_integer() or (1 / scale).is_integer()):
+        # The Forge nearest sampler accepts whole or reciprocal integer ratios only.
+        return im.resize(size, Image.Resampling.NEAREST)
+    return sprites.forge_core.resample_rgba(
+        im, scale, "nearest" if spec.get("pixel") else "lanczos", out_size=size
+    )
+
+
+def decode_video(folder, fps, side):
+    """Restrict the untrusted upload before handing a bounded lossless stream to Forge."""
+    try:
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-v",
+                "error",
+                "-protocol_whitelist",
+                "file",
+                "-format_whitelist",
+                "mov,matroska,webm,gif",
+                "-i",
+                str(folder / "input"),
+                "-an",
+                "-vf",
+                f"fps={fps},scale={side}:{side}:force_original_aspect_ratio=decrease",
+                "-frames:v",
+                "64",
+                "-c:v",
+                "ffv1",
+                "-pix_fmt",
+                "bgra",
+                str(folder / "decoded.mkv"),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError("请检查视频格式和本机 FFmpeg") from exc
 
 
 def clip(raw, fps):
-    # Only the video stream is decoded. No playlist or external resource access.
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder)
         (path / "input").write_bytes(raw)
-        try:
-            subprocess.run(
-                [
-                    "ffmpeg",
-                    "-nostdin",
-                    "-v",
-                    "error",
-                    "-protocol_whitelist",
-                    "file",
-                    "-format_whitelist",
-                    "mov,matroska,webm,gif",
-                    "-i",
-                    str(path / "input"),
-                    "-an",
-                    "-vf",
-                    f"fps={fps},scale=384:384:force_original_aspect_ratio=decrease",
-                    "-frames:v",
-                    "64",
-                    str(path / "%03d.png"),
-                ],
-                capture_output=True,
-                timeout=40,
-                check=True,
-            )
-        except (OSError, subprocess.SubprocessError) as e:
-            raise ValueError("无法提取帧，请检查视频格式和本机 FFmpeg") from e
-        frames = [read(f.read_bytes()) for f in sorted(path.glob("*.png"))]
+        decode_video(path, fps, 384)
+        forge.run(
+            forge.VIDEO,
+            "video2dsprite",
+            "extract",
+            "--video",
+            path / "decoded.mkv",
+            "--output-dir",
+            path / "frames",
+        )
+        frames = [read(f.read_bytes()) for f in sorted((path / "frames").glob("frame_*.png"))]
         if not frames:
             raise ValueError("视频中没有可用画面")
         return pack(frames, min(8, math.ceil(math.sqrt(len(frames)))))
@@ -210,23 +213,22 @@ def export(im, spec):
     frames = list(slices(im, cols, rows, count))
     stream = io.BytesIO()
     if spec["op"] == "gif":
-        images = []
-        for frame in frames:
-            pal = frame.convert("RGB").quantize(colors=255)
-            pal.paste(255, mask=frame.getchannel("A").point(lambda a: 255 if a < 128 else 0))
-            images.append(pal)
-        images[0].save(
-            stream,
-            "GIF",
-            save_all=True,
-            append_images=images[1:],
-            duration=round(1000 / fps),
-            loop=0,
-            disposal=2,
-            transparency=255,
-            optimize=False,
-        )
+        sprites.gif(frames, stream, fps)
         return stream.getvalue(), "image/gif"
+    if spec["op"] == "engine":
+        (ROOT / "outputs").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT / "outputs") as tmp:
+            output = Path(tmp) / "sprite"
+            w, h = frames[0].size
+            sprites.engine_clips(
+                frames, output, "sprite", [round(1000 / fps)] * count, [w // 2, h // 2], loop=count > 1
+            )
+            with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as z:
+                for path in output.rglob("*"):
+                    if path.is_file():
+                        z.write(path, path.relative_to(output).as_posix())
+        return stream.getvalue(), "application/zip"
+
     w, h = frames[0].size
     manifest = {"cols": cols, "rows": rows, "count": count, "fps": fps, "image": "sheet.png", "frames": {}}
     with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -273,42 +275,68 @@ def brief(spec):
 
 def generate(spec, folder):
     forge.check_models(spec.get("imageModel", forge.IMAGE_MODEL), spec.get("videoModel", forge.MOTION_MODE))
-    prompt = folder / "prompt.txt"
-    prompt.write_text(brief(spec), encoding="utf8")
-    launcher = forge.LAUNCHER
-    route = ROOT / "skills/generate2dmedia/scripts/route_media.py"
-    args = [
-        str(launcher),
-        str(route),
-        "image",
-        "--route",
-        "codex-cli",
-        "--prompt-file",
-        str(prompt),
-        "--out-dir",
-        str(folder / "result"),
-        "--size",
-        spec["size"],
-        "--timeout",
-        "600",
-    ]
-    if (folder / "reference.png").exists():
-        args.extend(["--reference", str(folder / "reference.png")])
-    if (folder / "layout.png").exists():
-        args.extend(["--reference", str(folder / "layout.png")])
-    result = subprocess.run(args, cwd=ROOT, capture_output=True, timeout=680, text=True, check=False)
-    if result.returncode:
-        error = result.stderr.strip() or result.stdout.strip()
-        raise ValueError("Codex 生图未完成，请检查登录或额度。" + error[:360])
-    receipt = json.loads(result.stdout.strip().splitlines()[-1])
-    if receipt.get("route") != "local:codex-cli":
-        raise ValueError("未取得 Codex 图像")
-    im = read(Path(receipt["artifact"]).read_bytes())
-    if spec["kind"] != "scene":
-        im, _ = forge_matte.key_still(im)
+    import motion
+
+    kind = spec["kind"]
+    target = folder / "deliver"
+    target.mkdir(exist_ok=True)
+    references = [p for p in (folder / "reference.png", folder / "layout.png") if p.exists()]
+    text = brief(spec)
+    size = spec["size"]
+    key = "magenta"
+    if kind in ("character", "item"):
+        text = sprites.master_prompt(spec, folder)
+        size = "1024x1024"
+    elif kind == "scene" and spec.get("cells"):
+        text += "\n" + map_prompt(spec, (folder / "reference.png").exists())
+    elif kind == "animation":
+        step, meta, words = sprites.action_plan(spec, folder, motion.ACTIONS[spec["action"]])
+        guide, layout, cycle = sprites.pose_guide(target, step, words)
+        references = [folder / "master/master.png", guide]
+        if cycle != "none":
+            text = text.replace(motion.PHASES[spec["action"]] + "。", "")
+        key = meta["key"]
+        text = (
+            f"Identity: {meta['identity_recap']}. {step['motion']} {step['negatives']}\n"
+            + text.replace("#FF00FF", words["key"]).replace("主体避免洋红色", "主体避免使用背景色")
+            + "\n"
+            + layout
+        )
+    elif spec.get("mode") == "sequence":
+        guide = target / "guide.png"
+        forge.run(
+            SPRITE,
+            "make_layout_guide",
+            "--rows",
+            2,
+            "--cols",
+            3,
+            "--cell-width",
+            512,
+            "--cell-height",
+            512,
+            "--output",
+            guide,
+        )
+        references.append(guide)
+        text += "最后一张图仅用于分格定位，禁止绘制引导线、边框和背景色带。"
+    (folder / "prompt.txt").write_text(text, encoding="utf8")
+    source, receipt = forge.image(folder, size, references)
+    with Image.open(source) as generated:
+        check_size(*generated.size)
+        forge.write(
+            target / "generation.json", {**receipt, "requested": size, "actual": list(generated.size)}
+        )
+    if kind in ("character", "item"):
+        return sprites.standardize(spec, folder, source), 1, 1, 1
+    im = read(source.read_bytes())
+    if kind == "scene":
+        return im, 1, 1, 1
+    im, info = sprites.forge_matte.key_still(im, key=key)
+    record("shared", "forge_matte.py", "key_still")
+    forge.write(target / "matte.json", info)
+    if kind == "animation" or spec.get("mode") == "sequence":
+        im = im.resize((1536, 1024), Image.Resampling.LANCZOS)
+        return sprites.process_sheet(im, target, kind == "effect"), 3, 2, 6
     dims = tuple(map(int, spec["size"].split("x")))
-    if spec["kind"] == "animation" or spec.get("mode") == "sequence":
-        return im.resize((1536, 1024), Image.Resampling.LANCZOS), 3, 2, 6
-    if spec["kind"] == "scene":
-        return ImageOps.fit(im, dims, method=Image.Resampling.LANCZOS), 1, 1, 1
     return ImageOps.pad(im, dims, method=Image.Resampling.LANCZOS), 1, 1, 1
