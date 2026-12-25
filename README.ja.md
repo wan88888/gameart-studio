@@ -11,16 +11,26 @@
 </p>
 
 <p align="center">
-  <img src="./src/v040/asf-v040-teaser.gif" alt="Agent Sprite Forge 0.4 teaser" width="720" />
+  <strong>AI エージェントに 2D ゲームの絵を作らせる skills。キャラクター、動き、マップ、そして今度は、ブラウザーで遊べるゲームまで。</strong>
   <br />
-  <em>0.4 ティザー：すべてのフレームが ASF の実際の出力です。</em>
+  Claude Code、Codex、Grok、Antigravity で使えます。
+</p>
+
+<p align="center">
+  <img src="./src/playable/giant.webp" alt="狐の女剣士が石灯籠の巨人に狐火を三発放つ。巨人の腕は持っていた柱ごと折れ、代わりに青い炎を吐き、彼女はそれを跳び越えて反撃する" width="410" />
+  <img src="./src/playable/street.webp" alt="黄色いレインコートの少年配達人が雨の夜の港町を走り、傘でカエルや提灯のお化けと戦う" width="410" />
+  <br />
+  <img src="./src/playable/painter-day.webp" alt="麦わら帽子に大きな絵筆を背負った小さな絵描きが、滝の下の木の橋を渡り、草原の道に絵を描きながら歩き、左右に分かれる背の高い草へ入っていく" width="410" />
+  <img src="./src/playable/painter-night.webp" alt="暗い森で、絵描きがランタンの花の足元に光を描くと、花がひらいて灯り、まわりの色が戻ってくる" width="410" />
+  <br />
+  <em><strong>v1.0 の新機能：一人のキャラクターから、遊べるゲームへ。</strong>絵から作り、ブラウザーで遊べる三種類のゲーム。HD-2D のボス戦、本当の奥行きがある横スクロール、歩いて入れる見下ろしマップ。<a href="#v10-の新機能一人のキャラクターから遊べるゲームへ">作り方を見る</a> · <a href="https://github.com/0x0funky/agent-sprite-forge/releases/tag/v1.0.0">▶ 動画を見る</a></em>
 </p>
 
 > このページは英語版と同期した要約です。詳しい説明は [English README](./README.md) が正です（繁體中文は全訳）。
 
 ## 一枚の原画 → ゲームで使えるスプライト一式
 
-**Claude Code**（プラグイン）、**Codex**、**Grok** 向けのエージェント skills です。エージェントが手元で最良の画像生成経路で原画（master still）を一枚作り、その原画からアクションごとに一本の image-to-video 動画を生成します。決定的な Python ツールが各アクションを検査、キー抜き、位置合わせ、ループ選択、リタイム、仕上げ（finish）、パッケージ化し、Godot、Aseprite、Web ゲームに渡します。
+**Claude Code**（プラグイン）、**Codex**、**Grok**、**Antigravity** 向けのエージェント skills です。エージェントが手元で最良の画像生成経路で原画（master still）を一枚作り、その原画からアクションごとに一本の image-to-video 動画を生成します。決定的な Python ツールが各アクションを検査、キー抜き、位置合わせ、ループ選択、リタイム、仕上げ（finish）、パッケージ化し、Godot、Aseprite、Web ゲームに渡します。
 
 <p align="center">
   <img src="./src/v040/aria-set.gif" alt="Aria の 6 アクションを実時間で再生：idle、歩き、走りのループと、攻撃、ジャンプ、被ダメージのワンショット" width="600" />
@@ -29,6 +39,210 @@
   <br />
   <em>原画一枚（ローカル Codex CLI で生成）→ アクションごとに Grok の image-to-video → 6 アクション。すべてのフレームは 2026-10-06 の実機実行の出力です。</em>
 </p>
+
+## v1.0 の新機能：一人のキャラクターから、遊べるゲームへ
+
+ASF がこれまで渡してきたのは部品でした：スプライト、マップ、ループ。これからはエージェントが、まるごと遊べるものを三つ作れます：**HD-2D のボス戦**、**本当の奥行きがある横スクロールのステージ**、そして**動きのある見下ろしマップ**。できあがりは HTML ファイル 1 つで、ブラウザーで開けばすぐ遊べます。投稿用の動画も同じページから録画します。下の三つのゲームは私たちが作ったもので、このやり方でどこまで行けるかを示します。ツールはここからまとめました。
+
+<p align="center">
+  <a href="https://github.com/0x0funky/agent-sprite-forge/releases/tag/v1.0.0"><img src="./src/playable/film-poster-en.webp" alt="動画の最後の一枚：夜の神社の前に金色の 1.0。石灯籠の巨人、木の生えた熊、三つのゲームの主人公、鍛冶屋のロボット" width="820" /></a>
+  <br />
+  <em>▶ <a href="https://github.com/0x0funky/agent-sprite-forge/releases/tag/v1.0.0">v1.0 の動画を見る</a>（1 分 43 秒、英語版と中国語版）。ゲームの場面はすべて実際に動いているゲームの録画です。</em>
+</p>
+
+| 頼むもの | これまで | これから |
+|---|---|---|
+| 戦闘 | 平らな背景画の前に立つスプライト | 絵から組み立てた 3D の舞台に本物の光源。ボスは腕や脚を壊され、その後は戦い方が変わる |
+| 横スクロール | 重なって流れる平らなレイヤー | 本当に奥行きのある家並み。バルコニー、軒、提灯が前に出て影を落とし、通る人にも光が当たる |
+| 見下ろしマップ | タイル、または何も動かない一枚の絵 | 草、木、布、水が一つの風で動き、人が通ると草が分かれる。夜は灯りが照らす。物の後ろや木の下も歩ける |
+| 攻撃の動き | 動画のコマをそのまま使う：テストでは 12 枚中 4 枚が崩れていた | 崩れたコマを自動で見つけ、そこだけ描き直す：12 枚すべて無傷 |
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./src/playable/nine-tails.webp" alt="狐の女剣士が炎をまとった巨大な九尾の狐を呼び、石の巨人を駆け抜けて倒す" width="410" />
+      <br />
+      <strong>とどめの大技</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="./src/playable/library.webp" alt="夕暮れの砂漠の図書館跡で、狐火が巨大な甲虫の背中の本棚の扉を吹き飛ばす" width="410" />
+      <br />
+      <strong>二つ目の戦闘：砂漠の図書館</strong>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./src/playable/rooftops.webp" alt="配達人が開いた傘で満月の前の暗い水面を滑空し、屋根に降りて提灯のお化けに斬りかかる" width="410" />
+      <br />
+      <strong>水の上を越えて</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="./src/playable/boss.webp" alt="古い門の前の桟橋で、配達人が巨大なアンコウと戦う" width="410" />
+      <br />
+      <strong>街の終わりのボス</strong>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./src/playable/painter-grass.webp" alt="絵描きが背の高い草の中でカワウソを追い、草が左右に分かれる。干し草のロール、ルピナス、凧が引っかかった木" width="410" />
+      <br />
+      <strong>背の高い草の中へ</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="./src/playable/painter-home.webp" alt="夜の村：窓と街灯が灯り、みんなが井戸を囲み、暗がりに滝が落ちる" width="410" />
+      <br />
+      <strong>同じ村の夜</strong>
+    </td>
+  </tr>
+</table>
+
+**できるのはあなたの世界で、私たちのものではありません。** 上のゲームはテンプレートではありません。ASF には決まった画風がありません。ガイドには写せる色も文章もなく、あなたが答える質問だけがあり、ツールはただの白い昼の光から始まります。だからエージェントが最初に作るのは、あなたのゲームの小さな場所を、まったく違う三、四通りの描き方で描いた絵です。あなたが選び、その後の絵はすべてそれに従います。
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./src/playable/yours-manner-poster.webp" alt="輪郭線のない柔らかな灰色で描いた船の家とクレーン、サフラン色のコートの走者" width="410" />
+      <br />
+      <strong>ポスターカラー</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="./src/playable/yours-manner-linocut.webp" alt="同じ場所を版画に：黒い継ぎ目、彫り跡、紙の白が雪、オレンジのコートだけが色" width="410" />
+      <br />
+      <strong>三色の版画</strong>
+      <br />
+      <sub>選ばれたのはこれ</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./src/playable/yours-manner-toy.webp" alt="同じ場所をコバルトブルーの上の丸い木のおもちゃに" width="410" />
+      <br />
+      <strong>塗った木のおもちゃ</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="./src/playable/yours-manner-wool.webp" alt="同じ場所を毛糸の縫い目で" width="410" />
+      <br />
+      <strong>毛糸の刺しゅう</strong>
+    </td>
+  </tr>
+</table>
+
+本当に同じにならないか。まっさらなエージェント三つに、短い依頼を一つずつとこのガイドだけを渡し、誰も手伝いませんでした：
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="./src/playable/yours-desert.webp" alt="真昼の砂漠の市場：ざくろ色の上着を着て白い鳩を頭にのせた少女が、スイカの浮かぶ水路とラクダとスイカの屋台のそばを歩く" width="270" />
+      <br />
+      <strong>「正午の砂漠の市場」</strong>
+      <br />
+      <sub>画像 22 枚、36 分</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="./src/playable/yours-snow.webp" alt="版画のような雪の港：オレンジのコートの少女が、伏せた船の家、氷に閉じ込めた灯り、クレーンの前を走る" width="270" />
+      <br />
+      <strong>「雪の港」</strong>
+      <br />
+      <sub>画像 26 枚、35 分</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="./src/playable/yours-sea.webp" alt="深い青緑の海底の街：朱色の浮きを背負った小さな潜水士が、しっくいの家、海流で回る風車、砂にゆれる光の網の間を歩く" width="270" />
+      <br />
+      <strong>「海の底の街」</strong>
+      <br />
+      <sub>画像 22 枚、37 分</sub>
+    </td>
+  </tr>
+</table>
+
+同じ一文を三回渡したら？最初は、三つの村のうち二つが同じゲームのようでした。今は、あなたが言わなかった部分をくじで決めます。もう三回試すと、三つはまったく似ていませんでした。
+
+別の一文「ブラウザで歩ける小さな島を作って」も、新しい三つのエージェントに渡しました。一段が一つのエージェントです。作り始める前に、このような四枚の絵から一枚を選びます：
+
+<p align="center">
+  <img src="./src/playable/yours-islands.webp" alt="三段に並んだ十二枚の小さな絵。一段目：海鳥の島、板の小屋に厚い海草の屋根。二段目：屋根瓦だけでできた島と、途中で終わった橋。三段目：船の鉄板で作られた墓の島。同じ段の四枚は、同じ場所を四通りの描き方で描いたもの" width="820" />
+</p>
+
+それでも同じところはあります。風、水、灯りはどのプロジェクトでも同じコードで、絵は同じ画像モデルから来ます。何を頼まれ、何を作り、ツールのどの欠点を見つけたか（すべて修正済み）は[ここ](./docs/worlds-2026-12-24.md)に書いてあります。
+
+**一枚の平面図から、歩いて入れるマップへ。** 平面図に費用はかからないので、エージェントは道筋が決まるまで描き直します。その後、画像モデルが地面を一枚ずつ重ねて描き、立つ物と生える物は一つずつ別に描きます。`top_down.py` がすべてを本物のピクセルに読み取り、組み立て、たどり着けない場所を知らせ、ページにします。Blender は要りません。同じマップは Tiled、Godot、LDtk 用のデータとしても出せますが、そこには風と光はありません。
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./src/playable/map-plan.png" alt="五色の平らな地図：道、広場、崖、畑、小川は純粋な青" width="410" />
+      <br />
+      <strong>1. 平面図はエージェントが描く</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="./src/playable/map-ground.webp" alt="同じ地図を地面として描いたもの：草地、土の道、石畳の広場、崖。小川はまだ青" width="410" />
+      <br />
+      <strong>2. その上に地面を描く</strong>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./src/playable/map-things.webp" alt="マゼンタの地に十八個の小物：樽、木箱、かご、植木鉢、蜂の巣箱、巣箱、かかし" width="410" />
+      <br />
+      <strong>3. 上に立つ物は一つずつ描く</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="./src/playable/map-in-the-game.webp" alt="ゲーム画面：絵描きが橋を渡り、下を水が流れ、木漏れ日が道に落ちる" width="410" />
+      <br />
+      <strong>4. ゲームの中で</strong>
+    </td>
+  </tr>
+</table>
+
+**一枚の絵から、本当の奥行きを。** 同じ画像モデルが三枚を描きます：家の正面、その奥行き、光る所だけを残した絵。三枚はぴったり重なるので、手作業のモデリングは要りません。`side_view.py` が絵を奥行きどおりに本物のピクセルへ切り分け、Blender が街全体の光を一度だけ計算し、遊んでいる間はページがそれを組み合わせます。
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./src/playable/front-painting.png" alt="提灯屋の正面。均一な光で、マゼンタの地に描かれている" width="410" />
+      <br />
+      <strong>1. 家の正面を、均一な光で描く</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="./src/playable/front-depth.png" alt="同じ店のグレーの絵：提灯と屋根の縁はほぼ白、奥の部屋はほぼ黒" width="410" />
+      <br />
+      <strong>2. 奥行き：明るいほど手前</strong>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./src/playable/front-light.png" alt="同じ絵を黒くし、窓と提灯だけを残したもの" width="410" />
+      <br />
+      <strong>3. 光る所だけ</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="./src/playable/front-in-the-game.webp" alt="ゲーム中の夜の提灯屋：暗い店先で提灯が光り、濡れた板を照らし、雨が降っている" width="410" />
+      <br />
+      <strong>4. ゲームの中で</strong>
+    </td>
+  </tr>
+</table>
+
+**攻撃の絵が崩れません。** `pixel_motion.py` が動画モデルの崩したコマに印を付け、その分だけ描き直します。残りは動画のコマのままです。普通のピクセルキャラクターではこれが既定になりました。試したのは攻撃だけで、歩きと待機はまだです。
+
+<p align="center">
+  <img src="./src/playable/strike-torn.png" alt="傘の攻撃の 4 コマを上下二段で。上は顔がぼやけ、コートが茶色い塊に崩れ、白い弧が付いている。下は同じ 4 つの瞬間がきれいに揃っている" width="820" />
+  <br />
+  <em>一つの攻撃の 4 コマ。上は動画モデルのまま、下は描き直してスプライト自身のピクセル格子に読み戻したもの。</em>
+</p>
+
+- **必要なもの：** 画像生成の経路、動き用の動画生成の経路、Chrome または Edge。戦闘と横スクロールには [Blender](https://www.blender.org/download/) 4.2 以降（無料）も必要で、なければこの二つはこれまでどおり平らな背景画や平らなレイヤーになります。見下ろしマップに Blender は要りません。
+- **できるもの：** 14〜21 MB の HTML ファイル 1 つと動画。Web ページであり、Godot や Unity のプロジェクトではありません。絵は持っていけ、見下ろしマップはデータとして持っていけますが、光と風はまだです。
+- **時間と費用：** 港町とボスは約 2 時間、画像 136 枚、動画 19 本。図書館の戦闘は 3 時間未満。小さな絵描き（マップ 4 枚と 4 分半の物語）は 4 時間 20 分、画像 112 枚、動画 15 本。ガイドだけを渡した新しいエージェントは、3 つ目の通り（秋の山村、ボスなし）を 29 分、画像 12 枚で作りました。API の費用はかからず、自分たちの Codex と Grok のサブスクリプションを使いました。
+- **誰が何を作ったか：** Claude Opus 5.6 が設計、舞台、光、ゲーム、効果音。Codex CLI の画像モデルがすべての絵。Grok が動きの元になる動画。GPT-6.3 Astra が三つのゲームの音楽と絵描きのゲームの効果音で、これらは ASF では作りません。
+- **試したのは Windows PC 1 台（RTX 4090）の Chrome と Edge、エージェントは Claude Opus 5.6 だけです。** 石灯籠の巨人、配達人、絵描きは先に専用のスクリプトで作り、そこからツールをまとめました。図書館の戦闘はそのツールで作り、港町と絵描きの村もツールで作り直しています。敵、ボス、会話、物語はゲームごとのスクリプトで、ASF が作るのは場所と光と動きです。
+- 詳しくは [English README](./README.md#new-in-v10-from-one-hero-to-a-playable-game)、[hd2d-battle.md](./skills/generate2dmap/references/hd2d-battle.md)、[side-view.md](./skills/generate2dmap/references/side-view.md)、[top-down.md](./skills/generate2dmap/references/top-down.md)、[own-look.md](./skills/generate2dmap/references/own-look.md)（自分だけの見た目を決める）。
+
+## v1.0 の新機能：Antigravity CLI を画像生成の経路に、そしてエージェントに
+
+Google の Antigravity CLI（`agy`）は Codex CLI と同じく画像生成モデルを内蔵しています。これがローカルの画像生成経路 `antigravity-cli` になりました。ご自身のサインインとサブスクリプションの枠で動き、API キーは使いません。画像の生成と参考画像による編集ができ、動画は作りません。API キーがない場合、画像は Codex、Antigravity、Grok の順に試します。`--route antigravity-cli` で直接指定することもできます。`agy` をインストールし、ご自身のターミナルで一度 `agy` を開いてサインインすると、`forge_doctor.py` にこの経路が表示されます。詳細は [cli-routes.md](./skills/generate2dmedia/references/cli-routes.md#antigravity-local-cli)。
+
+作業全体を任せることもできます。skills をインストールして一つ頼むだけで、Antigravity CLI は計画、描画、切り抜き、検査を自分で行い、石灯籠（18x48 ピクセル、15 色、くっきりした輪郭）を約 7 分、一度目で仕上げました。Windows PC 一台での小さな一点の例です。動画には引き続き Grok または API キーが必要です。
 
 ## v0.7 の新機能：AI の絵を本物のピクセルに、v0.6 より良く
 
@@ -56,11 +270,7 @@ v0.7 は v0.6 の pixel looks のアップグレードです。同じデザイ�
 - **`pixel_motion.py`**（video2dsprite）：アクションに必要な余白を自動で確保（60x57 の攻撃：頭上 11 セル → 37 セル）、切れたりぼやけたフレームを避けて選びます（刀が切れたフレーム：6 枚中 3 枚 → 0 枚）。待機は 1 秒以上、体をスプライトに固定して自分のピクセルで呼吸します（同じキャラクターの待機で元画像と違うマス：v0.6.0 44% → v0.7.0 10%）。Forge Bot も新しい方法で作り直しました。
 - 詳しくは [English README](./README.md#new-in-v07-real-pixels-from-ai-pictures-better-than-v06) と [references/pixel-looks.md](./skills/generate2dsprite/references/pixel-looks.md)。
 
-## 新機能：Antigravity CLI を画像生成の経路に
-
-Google の Antigravity CLI（`agy`）は Codex CLI と同じく画像生成モデルを内蔵しています。これがローカルの画像生成経路 `antigravity-cli` になりました。ご自身のサインインとサブスクリプションの枠で動き、API キーは使いません。画像の生成と参考画像による編集ができ、動画は作りません。API キーがない場合、画像は Codex、Antigravity、Grok の順に試します。`--route antigravity-cli` で直接指定することもできます。`agy` をインストールし、ご自身のターミナルで一度 `agy` を開いてサインインすると、`forge_doctor.py` にこの経路が表示されます。詳細は [cli-routes.md](./skills/generate2dmedia/references/cli-routes.md#antigravity-local-cli)。
-
-## 新機能：pixel looks、参考画像に沿った 1x ピクセルスプライト
+## v0.6 の新機能：pixel looks、参考画像に沿った 1x ピクセルスプライト
 
 <p align="center">
   <img src="./src/pixel-looks/battle.gif" alt="384x216 の背景での戦闘：剣士が登場してスケルトンナイトに斬られ、反撃し、魔法使いの魔法でナイトが倒れ、フロストドラゴンが吠えて飛びかかり、最後の一撃で倒れ、剣士が剣を掲げる" width="768" />
@@ -80,9 +290,9 @@ Google の Antigravity CLI（`agy`）は Codex CLI と同じく画像生成モ�
 
 - **`pixel_look.py`**（generate2dsprite）：`ask-master` / `master` で 1x のマスタースプライトを作り、`ask-cast` / `cast` で他のキャラクターをマスターの隣に描かせてピクセルサイズと身長を揃え、`ask-pose` / `pose` と `ask-view` / `view` でマスターからポーズと横・後ろ向きを作り、`lineup` で高さを確認します。
 - **`pixel_motion.py`**（video2dsprite）：`prepare`、`frames`、`finish`、`measure`、`breath`。image-to-video の各フレームをスプライトのグリッドとパレットに読み戻し（攻撃：145 フレームから 21 枚）、nearest サンプリングの `animation.json` 3.0 を出力します。
-- **指定したときだけ動きます。**他は何も変わりません：HD・ピクセル・hibit の各 finish と既定値はそのままです。参考画像が決めるのはルックだけで、キャラクターは自分のものを使ってください。詳細は [English README](./README.md#new-pixel-looks-1x-sprites-that-follow-a-reference) と [references/pixel-looks.md](./skills/generate2dsprite/references/pixel-looks.md)。
+- **指定したときだけ動きます。**他は何も変わりません：HD・ピクセル・hibit の各 finish と既定値はそのままです。参考画像が決めるのはルックだけで、キャラクターは自分のものを使ってください。詳細は [English README](./README.md#new-in-v06-pixel-looks-1x-sprites-that-follow-a-reference) と [references/pixel-looks.md](./skills/generate2dsprite/references/pixel-looks.md)。
 
-## 新機能：hibit、フラットな AI 画を本物のピクセルアートに
+## v0.5 の新機能：hibit、フラットな AI 画を本物のピクセルアートに
 
 <p align="center">
   <img src="./src/hibit/hibit-gameplay.gif" alt="Pip's Star Grove：キツネの魔法使い Pip が両側から這い寄る溶岩スライムに流れ星を落とし、コインが落ちる" width="960" />
@@ -104,10 +314,16 @@ Google の Antigravity CLI（`agy`）は Codex CLI と同じく画像生成モ�
   <img src="./src/hibit/hibit-fx-pixelfx.gif" alt="ルート A：pixelfx のエフェクト" width="420" />
   <img src="./src/hibit/hibit-fx-imagegen.gif" alt="ルート B：画像生成のエフェクト" width="420" />
   <br />
-  <em>左：A（pixelfx）、右：B（画像生成）。50 秒のフルプレイ：<a href="./src/hibit/pip-star-grove-pixelfx.mp4">pixelfx 版 MP4</a> · <a href="./src/hibit/pip-star-grove-imagegen.mp4">画像生成版 MP4</a>。詳細は <a href="./README.md#new-hibit-real-pixel-art-from-flat-ai-art">English README</a>。</em>
+  <em>左：A（pixelfx）、右：B（画像生成）。50 秒のフルプレイ：<a href="./src/hibit/pip-star-grove-pixelfx.mp4">pixelfx 版 MP4</a> · <a href="./src/hibit/pip-star-grove-imagegen.mp4">画像生成版 MP4</a>。詳細は <a href="./README.md#new-in-v05-hibit-real-pixel-art-from-flat-ai-art">English README</a>。</em>
 </p>
 
 ## 0.4 の新機能：大型アップグレード
+
+<p align="center">
+  <img src="./src/v040/asf-v040-teaser.gif" alt="Agent Sprite Forge 0.4 teaser" width="720" />
+  <br />
+  <em>0.4 ティザー：すべてのフレームが ASF の実際の出力です。</em>
+</p>
 
 | 実機での計測 | 以前 | 0.4 |
 |---|---:|---:|
@@ -136,7 +352,7 @@ Google の Antigravity CLI（`agy`）は Codex CLI と同じく画像生成モ�
    python -m pip install "numpy>=1.26" "Pillow>=10.1" "scipy>=1.11"
    ```
 
-   Codex / Grok：`git clone https://github.com/0x0funky/agent-sprite-forge.git`、`python -m pip install -r requirements.txt`、続けて `python tools/install_skills.py --apply --host codex`（Grok は `--host grok`）。動画には ffmpeg 5.1+ が必要です。
+   Codex / Grok / Antigravity：`git clone https://github.com/0x0funky/agent-sprite-forge.git`、`python -m pip install -r requirements.txt`、続けて `python tools/install_skills.py --apply --host codex`（Grok は `--host grok`、Antigravity CLI 1.5.16 以降は `--host agents`）。動画には ffmpeg 5.1+ が必要です。
 2. **原画：** `Use $generate2dsprite to make a master still of <あなたのキャラクター>, side view, facing right, HD.`
 3. **アクション一式：** `Use $video2dsprite to animate the approved master: idle, walk, run, attack, jump and hurt.`
 

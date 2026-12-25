@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image
 
 from forge_pixel_fixtures import COLOURS, KEY, LINE, fake_picture, lattice_picture, on_canvas, toy_sprite
-from forge_testutils import assert_cli_help, load_script, run_cli, script_path
+from forge_testutils import assert_cli_help, load_script, real_fixture, run_cli, script_path
 
 TOOL = script_path("generate2dsprite", "pixel_look")
 MOTION = script_path("video2dsprite", "pixel_motion")
@@ -210,6 +210,19 @@ def other_character(width: int = 20, height: int = 24) -> np.ndarray:
     out[:, :width] = figure
     out[2:height, width + 2:width + 4] = (*LINE, 255)           # the staff: two cells beside the body, not touching it
     return out
+
+
+def test_master_refuses_a_picture_on_which_no_grid_fits(tmp_path):
+    y, x = np.mgrid[0:900, 0:900].astype(float)                       # painted far finer than any grid, with large soft forms
+    page = np.empty((900, 900, 3))
+    page[...] = KEY
+    figure = ((x - 450) / 260) ** 2 + ((y - 450) / 380) ** 2 <= 1
+    for channel, (wave, turn) in enumerate(((151, 0.3), (113, 1.1), (97, 2.0))):
+        shade = 120 + 90 * np.sin(x / wave * 6.28 + turn) * np.sin(y / (wave + 31) * 6.28) + 20 * np.sin((x + 2 * y) / 9)
+        page[figure, channel] = shade[figure]
+    Image.fromarray(page.clip(0, 255).astype(np.uint8)).save(tmp_path / "fine.png")
+    said = fails("master", "--image", tmp_path / "fine.png", "--output-dir", tmp_path / "out")
+    assert "no pixel grid fits" in said and "ask-redraw" in said and not (tmp_path / "out").exists()
 
 
 def test_ask_cast_and_cast_draw_another_character_beside_the_master_at_its_pixel_size(tmp_path):
@@ -417,6 +430,64 @@ def test_pose_cleans_the_key_colour_left_on_the_taken_part(tmp_path):
     ok("pose", "--image", source, "--request", out, "--name", "hero-bar", "--output-dir", made)
     assert (rgba(made / "hero-bar.png") == returned_pose(sprite, noise=False)[20:44, 19:43]).all()     # outline cells again
     assert record(made / "hero-bar.json")["edge"]["keyMixed"]["darkened"] == 3
+
+
+def real_step_request(folder: Path) -> Path:
+    """The ask-pose request the real step picture answers (its lattice cut to cells 20..44 x 17..49)."""
+    folder.mkdir(parents=True)
+    master = folder / "master.png"
+    master.write_bytes(real_fixture("saku-step-master.png").read_bytes())
+    request = {"schema": look.REQUEST_SCHEMA, "tool": {"name": "pixel_look"}, "kind": "pose", "key": "green", "cell": 16,
+               "canvas": [384, 512], "masterAt": [3, 2], "outline": "rule",
+               "master": {"file": "master.png", "sha256": look._sha256(master), "size": [17, 28]},
+               "change": "walking toward the viewer, mid-step, seen from the front"}
+    (folder / "request.json").write_text(json.dumps(request), encoding="utf-8")
+    return folder
+
+
+def test_pose_keeps_a_step_inside_the_silhouette_when_a_hand_also_sticks_out(tmp_path):
+    """The real case of 2026-12-08: a 17x28 sprite asked for a front-view step; the picture lifted a leg inside the
+    silhouette and moved a hand three cells out of it. Before 0.8.0 pose took only what hung on those new cells (6 of
+    the changed cells) and dropped the leg; the groups inside are taken now, the head stays the master's."""
+    ask, made = real_step_request(tmp_path / "ask"), tmp_path / "step"
+    result = ok("pose", "--image", real_fixture("saku-step-pose.png"), "--request", ask, "--name", "step", "--output-dir", made)
+    taken = record(made / "step.json")["taken"]
+    assert taken["smallest"] == 3                               # 1 percent of the master's 316 cells
+    assert taken["newCells"] > 0 and taken["cellsTaken"] - taken["groupCellsInside"] <= 10     # what the old rule kept
+    assert result["cellsTaken"] >= 60 and taken["groupCellsInside"] >= 50
+    master, pose = rgba(ask / "master.png"), rgba(made / "step.png")
+    assert pose.shape == master.shape and result["masterAt"] == [0, 0]
+    assert int((pose[20:] != master[20:]).any(axis=2).sum()) >= 15          # the lifted leg
+    assert not (pose[:10] != master[:10]).any()                              # the head is the master's
+
+
+def test_the_master_window_of_a_pose_shorter_or_narrower_than_the_master():
+    """Issue #20: a pose that lost a row (a walk's contact pose one row lower, the feet off the ground at a jump's
+    apex) or a column put the master's cell (0, 0) above or left of the pose, and the read-back compared arrays of two
+    sizes (ValueError: operands could not be broadcast together). The window is the master's size, empty where the
+    pose has no cells."""
+    master = np.zeros((4, 3, 4), dtype=np.uint8)
+    shorter = np.arange(3 * 3 * 4, dtype=np.uint8).reshape(3, 3, 4)
+    part = look.master_window(shorter, [0, -1], master.shape)
+    assert part.shape == master.shape and not part[0].any() and (part[1:] == shorter).all()
+    narrower = np.arange(4 * 2 * 4, dtype=np.uint8).reshape(4, 2, 4)
+    part = look.master_window(narrower, [-1, 0], master.shape)
+    assert part.shape == master.shape and not part[:, 0].any() and (part[:, 1:] == narrower).all()
+    low = np.arange(2 * 3 * 4, dtype=np.uint8).reshape(2, 3, 4)          # the master's cells run past the pose's bottom
+    part = look.master_window(low, [0, 0], master.shape)
+    assert (part[:2] == low).all() and not part[2:].any()
+    wide = np.arange(5 * 5 * 4, dtype=np.uint8).reshape(5, 5, 4)         # a pose larger than the master: its cells only
+    assert (look.master_window(wide, [1, 1], master.shape) == wide[1:5, 1:4]).all()
+    assert not look.master_window(wide, [-9, 0], master.shape).any()     # no overlap at all
+
+
+def test_the_smallest_change_grows_with_the_master():
+    def figure(cells: int) -> np.ndarray:
+        sprite = np.zeros((100, 100, 4), dtype=np.uint8)
+        sprite.reshape(-1, 4)[:cells] = (*COLOURS[0], 255)
+        return sprite
+
+    assert [look.smallest_change(figure(n)) for n in (60, 316, 520, 1000, 5000)] == [2, 3, 5, 10, 10]
 
 
 def test_pose_refusals(tmp_path):

@@ -416,6 +416,162 @@ def test_measure_reads_a_walk_to_the_left_and_a_clip_on_twos(tmp_path):
     assert not any((tmp_path / name).exists() for name in ("m1", "m2", "m3"))
 
 
+# --------------------------------------------------------------------------- a walk toward or away from the viewer
+
+def lifted_step(sprite: np.ndarray, side: str, cells: int) -> np.ndarray:
+    """The toy sprite with the foot on the viewer's left (L) or right (R) ``cells`` cells off the ground (its leg
+    shorter by that, its new last row outlined)."""
+    step = sprite.copy()
+    h, w = sprite.shape[:2]
+    cols = slice(0, w // 2) if side == "L" else slice(w // 2, w)
+    if cells:
+        step[h - cells:, cols] = 0
+        last = step[h - cells - 1, cols]
+        last[last[:, 3] > 0, :3] = LINE
+    return step
+
+
+def front_walk(stride: int = 16, strides: int = 4, still: int = 4, alternate: bool = True, size=(24, 30), at=(4, 3)):
+    """Frames of a walk toward the viewer on a canvas: a frame with both feet down, the foot on the viewer's left
+    lifted (one cell, then two, then one), both down, the right lifted; ``stride`` frames a pair. Without ``alternate``
+    the legs only open and close: both feet stay on the ground."""
+    sprite = toy_sprite()
+    half = stride // 2
+    run = [1] + [2] * (half - 3) + [1]
+    if alternate:
+        pattern = [lifted_step(sprite, "L", 0)] + [lifted_step(sprite, "L", c) for c in run] + \
+                  [lifted_step(sprite, "R", 0)] + [lifted_step(sprite, "R", c) for c in run]
+    else:
+        spread = np.zeros_like(sprite)
+        spread[:, 1:] = sprite[:, :-1]
+        spread[:18] = sprite[:18]
+        pattern = [sprite] * half + [spread] * half
+    drawings = [sprite] * still + pattern * strides + [sprite] * still
+    return [on_canvas(d, size, at) for d in drawings], sprite, at
+
+
+def front_folder(folder: Path, frames, sprite, at, facing: str | None = "front") -> Path:
+    frames_folder(folder, frames, sprite, at)
+    record = json.loads((folder / "frames.json").read_text(encoding="utf-8"))
+    record["job"]["facing"] = facing
+    (folder / "frames.json").write_text(json.dumps(record), encoding="utf-8")
+    return folder
+
+
+def test_measure_reads_a_front_walks_stride_from_which_foot_is_lifted(tmp_path):
+    frames, sprite, at = front_walk()
+    folder = front_folder(tmp_path / "front", frames, sprite, at)
+    found = ok("measure", "--frames-dir", folder, "--output-dir", tmp_path / "m")      # the job says front
+    assert found["facing"] == "front" and found["warnings"] == [] and found["speedPxPerSecond"] is None
+    assert found["lifted"][4:20] == "." + "L" * 7 + "." + "R" * 7
+    pair = found["stepPair"]
+    assert pair["to"] - pair["from"] == 16 and pair["cellsThatDiffer"] == 0
+    assert found["pick"] == list(range(pair["from"], pair["to"], 2)) and found["msList"] == [83, 84, 83, 84, 83, 83, 84, 83]
+    assert found["finish"].endswith("--loop cycle --facing front") and found["stepFrames"] == 8.0
+    record = json.loads((tmp_path / "m" / "measure.json").read_text(encoding="utf-8"))
+    assert record["series"]["liftedLeft"][4:12] == [0, 1, 2, 2, 2, 2, 2, 1] and "foot is lifted" in record["look"]
+    side = ok("measure", "--frames-dir", folder, "--facing", "back", "--per-step", 2, "--output-dir", tmp_path / "back")
+    assert side["facing"] == "back" and len(side["pick"]) == 4
+    opened, sprite, at = front_walk(alternate=False)
+    none = ok("measure", "--frames-dir", front_folder(tmp_path / "open", opened, sprite, at, facing="down"),
+              "--output-dir", tmp_path / "m-open")
+    assert none["pick"] is None and none["finish"] is None and "do not take turns" in none["warnings"][0]
+
+
+def test_finish_picks_a_front_walks_stride_gives_even_times_and_locks_head_and_torso(tmp_path):
+    frames, sprite, at = front_walk()
+    folder = front_folder(tmp_path / "front", frames, sprite, at, facing=None)       # an older job: --facing says it
+    done = ok("finish", "--frames-dir", folder, "--name", "toy_down", "--facing", "down", "--total-ms", 500, "--head-rows",
+              HEAD_ROWS, "--closed-outline", "--output-dir", tmp_path / "set")
+    assert done["walkView"] == "front" and done["picked"]["by"] == "lifted feet" and done["picked"]["period"] == 16
+    assert len(done["videoFrames"]) == 8 and done["durationsMs"] == [63, 62] * 4 and done["warnings"] == []
+    assert all(done["headLocked"]) and all(done["bodyLocked"])
+    info = json.loads((tmp_path / "set" / "motion.json").read_text(encoding="utf-8"))
+    assert info["walkView"] == "front" and info["bodyLock"]["from"].startswith("torso ") and info["picked"]["stride"]["frames"] == 16
+    bare = ok("finish", "--frames-dir", folder, "--name", "toy_down", "--facing", "front", "--no-package",
+              "--output-dir", tmp_path / "bare")
+    assert bare["durationsMs"] == [83, 84, 83, 84, 83, 83, 84, 83] and "--head-rows" in bare["warnings"][0]
+    named = ok("finish", "--frames-dir", folder, "--name", "toy_down", "--facing", "front", "--pick", "20,24,28,32",
+               "--no-package", "--output-dir", tmp_path / "named")
+    assert named["durationsMs"] == [167, 167, 166, 167]          # 16 frames at 24 fps shared evenly
+
+
+def test_sets_become_the_drawings_a_game_reads_by_name(tmp_path):
+    Image.fromarray(toy_sprite(), "RGBA").save(tmp_path / "toy.png")
+    ok("breath", "--sprite", tmp_path / "toy.png", "--name", "toy", "--no-package", "--output-dir", tmp_path / "idle")
+    # a jump: standing, two drawings with the feet off the ground, standing
+    frames, folder = [on_canvas(toy_sprite(), (24, 40), (4, 14 - up)) for up in (0, 6, 9, 0)], tmp_path / "leap"
+    (folder / "clean").mkdir(parents=True)
+    for number, frame in enumerate(frames):
+        Image.fromarray(frame, "RGBA").save(folder / "clean" / f"frame_{number:03d}.png")
+    (folder / "motion.json").write_text(json.dumps({"anchor": [12.0, 38.0], "durationsMs": [80] * 4}), encoding="utf-8")
+    done = ok("poses", "--from", f"stand={tmp_path / 'idle'}", "--from", f"top={folder}:1,2", "--from", f"leap={folder}:0,1", "--from", f"land={folder}:3", "--air", "top",
+              "--output-dir", tmp_path / "set")
+    assert set(done["poses"]) == {"stand1", "stand2", "top1", "top2", "leap1", "leap2", "land"} and done["poses"]["land"] == [16, 24]
+    told = json.loads((tmp_path / "set" / "poses.json").read_text(encoding="utf-8"))["poses"]
+    assert {name: (place["x"], place["y"]) for name, place in told.items()} == {"stand1": (-8, 0), "stand2": (-8, 0), "top1": (-8, 0), "top2": (-8, 0), "leap1": (-8, 0), "leap2": (-8, 6), "land": (-8, 0)}
+    assert (rgba(tmp_path / "set" / told["top2"]["file"]) == toy_sprite()).all()
+    for wrong, words in ((["--from", f"top={folder}:7"], "0 to 3"), (["--from", f"to p={folder}"], "NAME=FOLDER"), (["--from", f"top={tmp_path / 'none'}"], "no motion.json"),
+                         (["--from", f"top={folder}", "--air", "fall"], "a name of its own"), (["--from", f"top={folder}:a"], "numbers of drawings")):
+        assert words in fails("poses", *wrong, "--output-dir", tmp_path / "wrong")
+    assert not (tmp_path / "wrong").exists()
+
+
+def test_a_jump_can_be_asked_for(tmp_path):
+    Image.fromarray(toy_sprite(), "RGBA").save(tmp_path / "toy.png")
+    ok("prepare", "--sprite", tmp_path / "toy.png", "--action", "jump", "--facing", "right", "--output-dir", tmp_path / "job")
+    words = (tmp_path / "job" / "prompt.txt").read_text(encoding="utf-8")
+    assert "ONE jump straight up in place" in words and "keep the big square pixels" in words
+    job = json.loads((tmp_path / "job" / "registration_job.json").read_text(encoding="utf-8"))
+    assert job["referenceOffset"][1] >= .4 * 24 * job["referenceScale"]                                       # room for the way up
+
+
+def test_walk4_makes_four_beats_from_one_step_mirrored_one_cell_lower(tmp_path):
+    sprite = toy_sprite()
+    Image.fromarray(sprite, "RGBA").save(tmp_path / "hero.png")
+    step = lifted_step(sprite, "L", 2)
+    Image.fromarray(step, "RGBA").save(tmp_path / "step.png")
+    (tmp_path / "step.json").write_text(json.dumps({"masterAt": [0, 0]}), encoding="utf-8")
+    out = tmp_path / "walk"
+    done = ok("walk4", "--sprite", tmp_path / "hero.png", "--step", tmp_path / "step.png", "--name", "hero_down",
+              "--head-rows", HEAD_ROWS, "--output-dir", out)
+    assert done["frames"] == 4 and done["durationsMs"] == [125] * 4 and done["loopPolicy"] == "cycle"
+    assert done["axis"] == 7.5 and done["hip"] == 17 and done["frameSize"] == [18, 26]      # the outline mirrors exactly;
+    assert done["axisMiss"] == int((sprite[17:] != sprite[17:, ::-1]).any(axis=2).sum())    # the colours do not
+    assert done["anchor"] == [8.0 + 1, 24 + 1] and done["cellsTaken"] > 0
+    stand, a, again, b = (rgba(out / "clean" / f"frame_{n:03d}.png")[1:-1, 1:-1] for n in range(4))
+    assert (stand == sprite).all() and (again == sprite).all()
+    assert (a[1:1 + HEAD_ROWS] == sprite[:HEAD_ROWS]).all() and not a[0].any()          # one cell lower, the head kept
+    assert (b[1:1 + HEAD_ROWS] == sprite[:HEAD_ROWS]).all()
+
+    def lowest(drawing, cols):
+        return int(np.where(drawing[:, cols, 3].any(axis=1))[0].max())
+
+    left, right = slice(0, 8), slice(8, 16)
+    assert lowest(a, left) < lowest(a, right) == 23              # step A: the foot on the viewer's left is lifted
+    assert lowest(b, right) < lowest(b, left) == 23              # the mirrored step lifts the other foot
+    assert lowest(a, left) == lowest(b, right)
+    info = json.loads((out / "motion.json").read_text(encoding="utf-8"))
+    assert info["picked"]["mode"] == "walk4" and info["picked"]["axisTwice"] == 15 and info["videoFrames"] == []
+    assert info["madeFrom"]["stepAt"] == [0, 0] and (out / "package" / "animation.json").is_file()
+    assert info["keyResidue"]["ownColoursOnly"] is True                 # the sprite's and the step's colours only
+    flat = ok("walk4", "--sprite", tmp_path / "hero.png", "--step", tmp_path / "step.png", "--name", "hero_down",
+              "--no-bob", "--ms-list", "150,100,150,100", "--no-package", "--output-dir", tmp_path / "flat")
+    assert flat["durationsMs"] == [150, 100, 150, 100] and flat["rowTakenOut"] is None
+    assert (rgba(tmp_path / "flat" / "clean" / "frame_001.png")[1:-1, 1:-1] == step).all()
+    Image.fromarray(sprite, "RGBA").save(tmp_path / "same.png")
+    assert "changes nothing" in fails("walk4", "--sprite", tmp_path / "hero.png", "--step", tmp_path / "same.png",
+                                      "--name", "x", "--output-dir", tmp_path / "w1")
+    other = sprite.copy()
+    other[..., :3] = 255 - other[..., :3]
+    Image.fromarray(other, "RGBA").save(tmp_path / "other.png")
+    assert "no pose of this sprite" in fails("walk4", "--sprite", tmp_path / "hero.png", "--step", tmp_path / "other.png",
+                                             "--name", "x", "--output-dir", tmp_path / "w2")
+    assert "four whole durations" in fails("walk4", "--sprite", tmp_path / "hero.png", "--step", tmp_path / "step.png",
+                                           "--name", "x", "--ms-list", "100,100", "--output-dir", tmp_path / "w3")
+    assert not any((tmp_path / name).exists() for name in ("w1", "w2", "w3"))
+
+
 # --------------------------------------------------------------------------- breath: an idle made from the sprite
 
 def test_breath_lowers_the_upper_part_by_one_cell_and_keeps_the_feet(tmp_path):
@@ -506,6 +662,87 @@ def test_finish_gives_an_idle_one_second_at_least_and_a_still_body(tmp_path):
     assert boxed["bodyLocked"] == [True] * 3
     assert "--body-box" in fails("finish", "--frames-dir", folder, "--name", "x", "--body-box", "0,0,17,9", "--output-dir",
                                  tmp_path / "f1")
+
+
+# --------------------------------------------------------------------------- torn drawings, painted again
+
+def test_torn_frames_have_a_bare_outline_or_colours_the_sprite_does_not_have():
+    records = [{"index": n, "bareEdge": 0.01 * (n % 3), "foreignShare": 0.02} for n in range(20)]
+    assert motion.torn_frames(records) == []
+    records[7]["bareEdge"], records[12]["foreignShare"] = 0.2, 0.3
+    assert motion.torn_frames(records) == [7, 12]
+    assert motion.torn_frames([{"index": 0, "cells": 5}] * 3) == []                 # read by an older version
+
+
+def test_added_shapes_are_thin_white_ones_without_a_line_and_not_a_sleeve():
+    key = np.array([255.0, 0.0, 255.0])
+    seen = np.zeros((30, 60, 3), np.float32)
+    opaque = np.zeros((30, 60), bool)
+    opaque[4:26, 4:26] = True                                                         # a dark body with a white sleeve in its lines
+    seen[4:26, 4:26] = 30
+    seen[8:14, 8:20] = 250
+    opaque[5:25, 40:42] = True                                                        # the arc: white, half of it key shining through
+    seen[5:25, 40], seen[5:25, 41] = (255, 255, 255), (255, 150, 255)
+    opaque[2:4, 50:53] = True                                                         # crumbs
+    seen[2:4, 50:53] = 255
+    white = motion.white_cells(opaque, seen, key)
+    assert white[8:14, 8:20].all() and white[5:25, 40:42].all()
+    assert not motion.white_cells(opaque, np.full_like(seen, (250, 200, 40)), key).any()          # a yellow coat
+    found = motion.added_shapes(opaque, white)
+    assert found[5:25, 40:42].all() and found.sum() == 40
+
+
+@pytest.mark.ffmpeg
+def test_a_torn_drawing_is_marked_painted_again_and_put_in_its_place(tmp_path):
+    require_ffmpeg()
+    poses = script_path("generate2dsprite", "key_poses")
+    room = load_script("generate2dsprite", "key_poses").ROOM
+    Image.fromarray(toy_sprite(), "RGBA").save(tmp_path / "hero.png")
+    ok("prepare", "--sprite", tmp_path / "hero.png", "--action", "attack", "--canvas", "%d,%d" % CANVAS, "--scale", 8, "--subject",
+       "a toy  knight", "--key", "magenta", "--output-dir", tmp_path / "job")
+    job = json.loads((tmp_path / "job" / "registration_job.json").read_text(encoding="utf-8"))
+    assert job["subject"] == "a toy knight"
+    scale, (ox, oy) = job["referenceScale"], job["referenceOffset"]
+    at = (6, 4)
+    size = (16 + 2 * at[0], 24 + 2 * at[1])
+    torn = pose(2, size, at)
+    torn[at[1] + 2:at[1] + 20, at[0] + 16:at[0] + 18] = 255                           # a white arc beside the body
+    drawn = [pose(0, size, at), pose(2, size, at), torn]
+    frames = [video_frame(cells, scale, (ox - at[0] * scale, oy - at[1] * scale), CANVAS) for cells in drawn]
+    av.encode_h264_loop([frames[n] for n in [0] * 5 + [1] * 5 + [2] * 3 + [0] * 5], tmp_path / "clip.mp4", "24/1", crf=10)
+    read = ok("frames", "--clip", tmp_path / "clip.mp4", "--job", tmp_path / "job", "--output-dir", tmp_path / "frames")
+    assert read["torn"] == [10, 11, 12]
+    pick = ("finish", "--frames-dir", tmp_path / "frames", "--name", "toy_hit", "--pick", "0,8,11", "--no-package")
+    draft = ok(*pick, "--output-dir", tmp_path / "draft")
+    assert draft["torn"] == [11] and "again.json" in draft["warnings"][0]
+    plan = json.loads(Path(draft["again"]).read_text(encoding="utf-8"))
+    assert plan["rows"] == 24 and plan["who"] == "a toy knight" and list(plan["poses"]) == ["f011"]
+    assert plan["poses"]["f011"] == {"clip": "clip", "frame": 11, "say": "", "erase": "f011-added.png"}
+    refused = run_cli([poses, "ask", "--plan", draft["again"], "--output-dir", str(tmp_path / "ask")])
+    assert refused.returncode == 1 and '"say"' in refused.stderr                      # somebody has to look at the frame
+    plan["poses"]["f011"]["say"] = "it holds an arm out"
+    Path(draft["again"]).write_text(json.dumps(plan), encoding="utf-8")
+    asked = run_cli([poses, "ask", "--plan", draft["again"], "--output-dir", str(tmp_path / "ask")])
+    assert asked.returncode == 0, asked.stderr
+    record = json.loads((tmp_path / "ask" / "ask.json").read_text(encoding="utf-8"))
+    cell, (columns, rows) = record["poses"]["f011"]["cell"], record["poses"]["f011"]["cells"]
+    assert abs(columns - 2 * room - 16) < 2.1                                         # the arc is not part of the pose
+    key = {"green": (0, 255, 0), "magenta": (255, 0, 255), "blue": (0, 0, 255)}[record["key"]]
+    page = Image.new("RGB", tuple(record["poses"]["f011"]["picture"]), key)            # the painter
+    cells = Image.fromarray(pose(2, (16, 24), (0, 0)), "RGBA").resize((round(16 * cell), round(24 * cell)), Image.Resampling.NEAREST)
+    page.paste(cells, (round((columns - 16) / 2 * cell), round((rows - room - 24) * cell)), cells)
+    page.save(tmp_path / "painted.png")
+    done = run_cli([poses, "read", "--plan", draft["again"], "--ask", str(tmp_path / "ask"), "--image",
+                    f"f011={tmp_path / 'painted.png'}", "--output-dir", str(tmp_path / "set")])
+    assert done.returncode == 0, done.stderr
+    final = ok(*pick, "--again", tmp_path / "set", "--output-dir", tmp_path / "final")
+    assert final["torn"] == [] and final["paintedAgain"] == [11] and final["again"] is None
+    clean, painted = (rgba(tmp_path / "final" / "clean" / f"frame_00{n}.png") for n in (1, 2))
+    assert clean.shape == painted.shape and (clean == painted).all(-1).mean() > .95    # the same pose from a frame that was not torn
+    info = json.loads((tmp_path / "final" / "motion.json").read_text(encoding="utf-8"))
+    assert info["paintedAgain"]["frames"] == [11] and info["anchor"][1] == info["frameSize"][1] - 1
+    assert "frame 11 is not among the picked" in fails("finish", "--frames-dir", tmp_path / "frames", "--name", "toy_hit", "--pick", "0,8",
+                                                       "--again", tmp_path / "set", "--output-dir", tmp_path / "none")
 
 
 def test_drift_of_counts_what_a_model_redrew_and_not_a_bob():

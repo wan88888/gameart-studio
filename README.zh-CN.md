@@ -13,16 +13,26 @@
 </p>
 
 <p align="center">
-  <img src="./src/v040/asf-v040-teaser.gif" alt="Agent Sprite Forge 0.4 teaser" width="720" />
+  <strong>让 AI agent 做 2D 游戏美术的 skills：角色、动作、地图，现在连可以玩的游戏也做得出来。</strong>
   <br />
-  <em>0.4 宣传预告：每一帧都是 ASF 的真实输出。</em>
+  Claude Code、Codex、Grok 和 Antigravity 都能用。
+</p>
+
+<p align="center">
+  <img src="./src/playable/giant.webp" alt="狐狸女剑士向石灯笼巨人射出三发狐火；巨人的手臂连同手上的柱子一起断掉，于是改吐蓝色火焰，她跳过火焰反击" width="410" />
+  <img src="./src/playable/street.webp" alt="穿黄色雨衣的少年信差在雨夜的港口街上奔跑，用雨伞对付青蛙和灯笼鬼" width="410" />
+  <br />
+  <img src="./src/playable/painter-day.webp" alt="戴草帽、背大画笔的小画师走过瀑布下的木桥，在草原小路上边走边画，再钻进会往两旁让开的长草" width="410" />
+  <img src="./src/playable/painter-night.webp" alt="黑暗的森林里，小画师在灯笼花脚边画上光；花一朵朵打开发亮，周围的颜色也回来了" width="410" />
+  <br />
+  <em><strong>v1.0 新功能：从一个角色，到能玩的游戏。</strong>三种游戏都从画做出来，用浏览器就能玩：HD-2D Boss 战、有真深度的横向卷轴、可以走进去的俯视地图。<a href="#v10-新功能从一个角色到能玩的游戏">看怎么做的</a> · <a href="https://github.com/0x0funky/agent-sprite-forge/releases/tag/v1.0.0">▶ 看视频</a></em>
 </p>
 
 > 本页是与英文版同步的摘要。完整说明以 [English README](./README.md) 为准（繁體中文为完整翻译）。
 
 ## 一张原画 → 整套可进游戏的 sprite
 
-面向 **Claude Code**（插件）、**Codex** 与 **Grok** 的 agent 技能。Agent 用你手上最好的生图路径做出一张原画（master still），再从这张原画为每个动作各生成一段图生视频（image-to-video），然后由确定性的 Python 工具逐一把关、抠图、对位、挑循环、重新计时、后期处理（finish）并打包，交给 Godot、Aseprite 或网页游戏。
+面向 **Claude Code**（插件）、**Codex**、**Grok** 与 **Antigravity** 的 agent 技能。Agent 用你手上最好的生图路径做出一张原画（master still），再从这张原画为每个动作各生成一段图生视频（image-to-video），然后由确定性的 Python 工具逐一把关、抠图、对位、挑循环、重新计时、后期处理（finish）并打包，交给 Godot、Aseprite 或网页游戏。
 
 <p align="center">
   <img src="./src/v040/aria-set.gif" alt="Aria 的六个动作按真实时间播放：idle、走、跑循环，攻击、跳跃、受击单次动作" width="600" />
@@ -31,6 +41,210 @@
   <br />
   <em>一张原画（本机 Codex CLI 生成）→ 每个动作一段 Grok 图生视频 → 六个动作。每一帧都来自 2026-10-06 的实机运行。</em>
 </p>
+
+## v1.0 新功能：从一个角色，到能玩的游戏
+
+ASF 以前给你的是零件：sprite、地图、循环动画。现在你的 agent 还会做三种完整的东西：**HD-2D Boss 战**、**有真深度的横向卷轴关卡**，以及**会动的俯视地图**。成品是一个 HTML 文件，用浏览器打开就能玩；要发布的视频也从同一页直接录制。下面三个游戏是我们自己做的，让你看看这条路能走到哪里；工具就是从它们整理出来的。
+
+<p align="center">
+  <a href="https://github.com/0x0funky/agent-sprite-forge/releases/tag/v1.0.0"><img src="./src/playable/film-poster-zh.webp" alt="视频的最后一张：夜晚神社前金色的 1.0，两旁是石灯笼巨人、长着树的熊、三个游戏的主角和机器人铁匠" width="820" /></a>
+  <br />
+  <em>▶ <a href="https://github.com/0x0funky/agent-sprite-forge/releases/tag/v1.0.0">看 v1.0 视频</a>（1 分 43 秒，中文为繁体）。里面的游戏画面都是实机录制的。</em>
+</p>
+
+| 你想要 | 以前 | 现在 |
+|---|---|---|
+| 一场战斗 | sprite 站在一张平的背景图前面 | 用画搭起来的 3D 舞台，打上真的灯光；Boss 的手或脚会被打断，之后的打法也跟着变 |
+| 横向卷轴 | 几层平面的背景互相滑动 | 房子有真的深度：阳台、屋檐、灯笼会凸出来、投下影子，光也会照在走过的人身上 |
+| 一张俯视地图 | 一格格的图块，或一张什么都不会动的画 | 草、树、布和水在同一阵风里动，有人走过草会让开；夜里由灯照亮；人可以走到东西后面和树下 |
+| 一个攻击动作 | 视频给什么就用什么：实测 12 张里有 4 张破掉 | 自动找出破掉的那几张，只重画它们：12 张全部完整 |
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./src/playable/nine-tails.webp" alt="狐狸女剑士召唤出全身是火的巨大九尾狐，冲过石头巨人，把它击倒" width="410" />
+      <br />
+      <strong>大招收尾</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="./src/playable/library.webp" alt="夕阳下的沙漠图书馆废墟里，狐火炸开巨大甲虫背上的书柜门" width="410" />
+      <br />
+      <strong>第二场战斗：沙漠里的图书馆</strong>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./src/playable/rooftops.webp" alt="信差撑开雨伞，在满月前滑翔过漆黑的水面，落在屋顶上，砍向灯笼鬼" width="410" />
+      <br />
+      <strong>越过水面</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="./src/playable/boss.webp" alt="信差在老城门前的码头上对战巨大的鮟鱇鱼" width="410" />
+      <br />
+      <strong>街道尽头的 Boss</strong>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./src/playable/painter-grass.webp" alt="小画师在长草里追水獭，草往两旁让开；旁边有干草卷、羽扇豆，还有一棵卡着风筝的树" width="410" />
+      <br />
+      <strong>钻进长草</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="./src/playable/painter-home.webp" alt="夜里的村子：窗户和路灯亮着，大家围在井边，瀑布在黑暗里落下" width="410" />
+      <br />
+      <strong>同一个村子的夜晚</strong>
+    </td>
+  </tr>
+</table>
+
+**做出来的是你的世界，不是我们的。** 上面的游戏不是模板。ASF 没有自己的画风：指南里没有可以照抄的颜色和句子，只有要由你回答的问题；工具的起点是普通的白天、白光。所以 agent 做的第一件事，是把你游戏里的一个小地方，用三、四种差很远的画法各画一张。你挑一种，之后每一张图都跟着它走。
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./src/playable/yours-manner-poster.webp" alt="船屋和吊臂用柔和的灰调画成，没有描边，奔跑的人穿藏红花色外套" width="410" />
+      <br />
+      <strong>广告颜料</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="./src/playable/yours-manner-linocut.webp" alt="同一个地方变成版画：黑色的接缝、刻痕、留白当雪，只有一件橙色外套" width="410" />
+      <br />
+      <strong>三色木刻版画</strong>
+      <br />
+      <sub>最后选的是这个</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./src/playable/yours-manner-toy.webp" alt="同一个地方变成钴蓝底上的胖胖木头玩具" width="410" />
+      <br />
+      <strong>上色的木头玩具</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="./src/playable/yours-manner-wool.webp" alt="同一个地方用一排排毛线绣成" width="410" />
+      <br />
+      <strong>毛线刺绣</strong>
+    </td>
+  </tr>
+</table>
+
+真的不会都一样吗？我们找了三个全新的 agent，每个只给一个简短的要求和这些指南，过程没有人帮忙：
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="./src/playable/yours-desert.webp" alt="晒到发白的正午沙漠市集：穿石榴红长袍、头上停着白鸽的女孩，走过漂着西瓜的水渠、骆驼和西瓜摊" width="270" />
+      <br />
+      <strong>“正午的沙漠市集”</strong>
+      <br />
+      <sub>22 张图，36 分钟</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="./src/playable/yours-snow.webp" alt="像木刻版画的雪中港口：穿橙色外套的女孩跑过翻过来当房子的旧船、冻在冰块里的灯和吊臂" width="270" />
+      <br />
+      <strong>“雪中的港口”</strong>
+      <br />
+      <sub>26 张图，35 分钟</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="./src/playable/yours-sea.webp" alt="深蓝绿色的海底城市：背着朱红浮球的小潜水员，走在白灰房子、被海流推动的风车和沙地的水光之间" width="270" />
+      <br />
+      <strong>“海底的城市”</strong>
+      <br />
+      <sub>22 张图，37 分钟</sub>
+    </td>
+  </tr>
+</table>
+
+那同一句话给三次呢？第一轮，三个村子里有两个像同一款游戏。现在你没说的部分改用抽签决定，再做三次，三个完全不像。
+
+再换一句话：“做一座可以在浏览器里走的小岛”，同样给三个全新的 agent，一行是一个 agent。真正动手做之前，你就是从这样的四张图里挑一张：
+
+<p align="center">
+  <img src="./src/playable/yours-islands.webp" alt="十二张小图排成三行。第一行：海鸟的岛，木板小屋上盖着厚厚的干海草；第二行：整座用屋瓦盖的岛，有一座没盖完的桥；第三行：用拆船铁板盖的墓园岛。同一行的四张是同一个地方的四种画法" width="820" />
+</p>
+
+还是有一样的地方：风、水和灯在每个项目里都是同一套代码，画也来自同一个生图模型。每个 agent 收到什么要求、做了什么、挑出工具哪些毛病（都已修好），记在[这里](./docs/worlds-2026-12-24.md)。
+
+**从一张平面图，到可以走进去的地图。** 平面图不花钱，所以 agent 会先改到路线对了才开始画。接着生图模型一块一块画出地面，站着的、长着的东西都单独画。`top_down.py` 把它们全部读成真正的像素格，组成地图，指出哪些地方走不到，再做成网页；这条路不需要 Blender。同一张地图也能导出成 Tiled、Godot、LDtk 用的数据，只是那边没有风和光。
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./src/playable/map-plan.png" alt="用五种纯色画的地图：小路、广场、崖壁、菜圃，小溪是纯蓝色" width="410" />
+      <br />
+      <strong>1. 平面图，由 agent 画</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="./src/playable/map-ground.webp" alt="同一张地图画成地面：草地、泥土路、石板广场、崖壁，小溪还是蓝色" width="410" />
+      <br />
+      <strong>2. 照着它画出地面</strong>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./src/playable/map-things.webp" alt="洋红色底上的十八样小东西：木桶、木箱、篮子、花盆、蜂箱、鸟屋、稻草人" width="410" />
+      <br />
+      <strong>3. 站在上面的东西，一样一样画</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="./src/playable/map-in-the-game.webp" alt="游戏画面：小画师走过木桥，桥下的水在流，阳光穿过树落在小路上" width="410" />
+      <br />
+      <strong>4. 在游戏里</strong>
+    </td>
+  </tr>
+</table>
+
+**一张画，变出真的深度。** 同一个生图模型画三张：房子的正面、它的深度图、只留下发光处的光图。三张完全对得上，不用手动建模：`side_view.py` 按深度把画切成真正的像素格，Blender 把整条街的光算一次，你玩的时候网页把结果组合起来。
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./src/playable/front-painting.png" alt="灯笼店的正面，光线均匀，画在洋红色底上" width="410" />
+      <br />
+      <strong>1. 房子的正面，用均匀的光线画</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="./src/playable/front-depth.png" alt="同一间店的灰阶图：灯笼和屋檐边缘接近白色，后面的房间接近黑色" width="410" />
+      <br />
+      <strong>2. 它的深度：越亮越靠近你</strong>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./src/playable/front-light.png" alt="同一张图，全黑，只留下窗格和灯笼" width="410" />
+      <br />
+      <strong>3. 只留下会发光的地方</strong>
+    </td>
+    <td align="center" width="50%">
+      <img src="./src/playable/front-in-the-game.webp" alt="游戏里夜晚的灯笼店：灯笼在昏暗的店面前发光，照在湿木板上，下着雨" width="410" />
+      <br />
+      <strong>4. 在游戏里</strong>
+    </td>
+  </tr>
+</table>
+
+**攻击动作不再破图。** `pixel_motion.py` 会自己标出视频模型弄坏的帧，只重画那几张，其余仍是视频原本的。现在这是一般像素角色的默认做法；目前只在攻击动作上试过，走路和待机还没有。
+
+<p align="center">
+  <img src="./src/playable/strike-torn.png" alt="雨伞攻击的四帧，上下两排。上排脸糊掉、大衣烂成褐色块、多出白色弧线；下排是同样的四个瞬间，完整干净" width="820" />
+  <br />
+  <em>同一个攻击的四帧。上排是视频模型给的，下排是重画之后读回 sprite 自己的像素网格。</em>
+</p>
+
+- **需要：** 一条生图路径、一条做动作用的视频路径、Chrome 或 Edge；战斗和横向卷轴另外需要 [Blender](https://www.blender.org/download/) 4.2 以上（免费），没有它这两种就和以前一样用平的背景图或平的分层。俯视地图不需要 Blender。
+- **得到：** 一个 14 到 21 MB 的 HTML 文件和一段视频。它是网页，不是 Godot 或 Unity 项目：图可以搬过去，俯视地图能以数据搬过去，光影和风还不行。
+- **时间与花费：** 港口街景加 Boss 约 2 小时、136 张图、19 段视频；图书馆那场不到 3 小时；小画师（四张地图加四分半钟的故事）4 小时 20 分、112 张图、15 段视频。另一个全新的 agent 只看指南，用 29 分钟、12 张图做出第三条街（秋天的山村，没有 Boss）。没有 API 费用，用的是我们自己的 Codex 和 Grok 订阅。
+- **谁做了什么：** Claude Opus 5.6：设计、舞台、光影、游戏和音效。Codex CLI 背后的生图模型：所有的画。Grok：动作所依据的视频。GPT-6.3 Astra：三个游戏的配乐和小画师的音效，ASF 本身不做这些。
+- **只在一台 Windows 电脑（RTX 4090）的 Chrome 和 Edge 上试过，agent 是 Claude Opus 5.6。** 石灯笼巨人、信差和小画师先用各自的脚本做出来，工具再从中整理出来；图书馆那场接着就用这些工具做，港口街景和小画师的村子也用工具重做过一次。敌人、Boss、对话和故事是每个游戏自己的脚本：ASF 做的是场景、光和动态。
+- 详见 [English README](./README.md#new-in-v10-from-one-hero-to-a-playable-game)、[hd2d-battle.md](./skills/generate2dmap/references/hd2d-battle.md)、[side-view.md](./skills/generate2dmap/references/side-view.md)、[top-down.md](./skills/generate2dmap/references/top-down.md) 与 [own-look.md](./skills/generate2dmap/references/own-look.md)（找出自己的样子）。
+
+## v1.0 新功能：Antigravity CLI，能生图，也能当 agent
+
+Google 的 Antigravity CLI（`agy`）和 Codex CLI 一样内置生图模型，现在它是一条本机生图路径 `antigravity-cli`：使用你自己的登录和订阅额度，从不使用 API key。它能生图，也能用参考图改图，不生成视频。没有 API key 时，生图依次尝试 Codex、Antigravity、Grok；`--route antigravity-cli` 可以直接指定。安装 `agy` 后在你自己的终端里打开一次 `agy` 完成登录，`forge_doctor.py` 就会列出这条路径。详见 [cli-routes.md](./skills/generate2dmedia/references/cli-routes.md#antigravity-local-cli)。
+
+它也能自己做完整件事：装好 skills、给一个要求，Antigravity CLI 就自己规划、生图、抠图、检查，做出一座石灯笼（18x48 像素、15 色、边缘利落），大约七分钟，一次成功。这是在一台 Windows 电脑上做的一个小物件；视频仍然要靠 Grok 或 API key。
 
 ## v0.7 新功能：AI 图转真像素，比 v0.6 更好
 
@@ -58,11 +272,7 @@ v0.7 是 v0.6 pixel looks 的升级。同一张设计图、同一个 AI，用 v0
 - **`pixel_motion.py`**（video2dsprite）：动作自动留足空间（60x57 的攻击：头上 11 格 → 37 格），挑帧避开被切到或糊掉的帧（刀被切到：6 张中 3 张 → 0 张）；待机至少 1 秒、身体锁回 sprite、用自己的像素呼吸（同一个角色的待机和原图不一样的格子：v0.6.0 44% → v0.7.0 10%）。Forge Bot 也用新做法重做了。
 - 详见 [English README](./README.md#new-in-v07-real-pixels-from-ai-pictures-better-than-v06) 与 [references/pixel-looks.md](./skills/generate2dsprite/references/pixel-looks.md)。
 
-## 新功能：Antigravity CLI 也能作为生图路径
-
-Google 的 Antigravity CLI（`agy`）和 Codex CLI 一样内置生图模型，现在它是一条本机生图路径 `antigravity-cli`：使用你自己的登录和订阅额度，从不使用 API key。它能生图，也能用参考图改图，不生成视频。没有 API key 时，生图依次尝试 Codex、Antigravity、Grok；`--route antigravity-cli` 可以直接指定。安装 `agy` 后在你自己的终端里打开一次 `agy` 完成登录，`forge_doctor.py` 就会列出这条路径。详见 [cli-routes.md](./skills/generate2dmedia/references/cli-routes.md#antigravity-local-cli)。
-
-## 新功能：pixel looks，照着一张参考图做出 1x 像素小人
+## v0.6 新功能：pixel looks，照着一张参考图做出 1x 像素小人
 
 <p align="center">
   <img src="./src/pixel-looks/battle.gif" alt="384x216 背景上的一场战斗：剑士进场被骷髅骑士砍中、反击，法师施法后骑士倒下，冰龙咆哮、扑咬，最后一击后冰龙倒下，剑士举剑" width="768" />
@@ -82,9 +292,9 @@ Google 的 Antigravity CLI（`agy`）和 Codex CLI 一样内置生图模型，�
 
 - **`pixel_look.py`**（generate2dsprite）：`ask-master` / `master` 做出 1x 母图；`ask-cast` / `cast` 让其他角色站在母图旁边画，像素大小与身高一致；`ask-pose` / `pose`、`ask-view` / `view` 从母图做出姿势与侧面、背面；`lineup` 核对身高。
 - **`pixel_motion.py`**（video2dsprite）：`prepare`、`frames`、`finish`、`measure`、`breath`：把图生视频的每一帧读回 sprite 的网格与调色板（攻击：从 145 帧视频挑出 21 张），导出 nearest 采样的 `animation.json` 3.0。
-- **需要你指定才会运行。**其他都不变：HD、像素、hibit 三种后期及其默认值没有改动。参考图只决定风格，角色必须是你自己的。详见 [English README](./README.md#new-pixel-looks-1x-sprites-that-follow-a-reference) 与 [references/pixel-looks.md](./skills/generate2dsprite/references/pixel-looks.md)。
+- **需要你指定才会运行。**其他都不变：HD、像素、hibit 三种后期及其默认值没有改动。参考图只决定风格，角色必须是你自己的。详见 [English README](./README.md#new-in-v06-pixel-looks-1x-sprites-that-follow-a-reference) 与 [references/pixel-looks.md](./skills/generate2dsprite/references/pixel-looks.md)。
 
-## 新功能：hibit，把平涂 AI 图变成真正的像素画
+## v0.5 新功能：hibit，把平涂 AI 图变成真正的像素画
 
 <p align="center">
   <img src="./src/hibit/hibit-gameplay.gif" alt="Pip's Star Grove：狐狸法师 Pip 对两侧爬来的熔岩史莱姆施放落星，金币掉落" width="960" />
@@ -106,10 +316,16 @@ Google 的 Antigravity CLI（`agy`）和 Codex CLI 一样内置生图模型，�
   <img src="./src/hibit/hibit-fx-pixelfx.gif" alt="A 路径：pixelfx 特效" width="420" />
   <img src="./src/hibit/hibit-fx-imagegen.gif" alt="B 路径：生图特效" width="420" />
   <br />
-  <em>左：A（pixelfx）；右：B（生图）。完整 50 秒游玩：<a href="./src/hibit/pip-star-grove-pixelfx.mp4">pixelfx 版 MP4</a> · <a href="./src/hibit/pip-star-grove-imagegen.mp4">生图版 MP4</a>。详见 <a href="./README.md#new-hibit-real-pixel-art-from-flat-ai-art">English README</a>。</em>
+  <em>左：A（pixelfx）；右：B（生图）。完整 50 秒游玩：<a href="./src/hibit/pip-star-grove-pixelfx.mp4">pixelfx 版 MP4</a> · <a href="./src/hibit/pip-star-grove-imagegen.mp4">生图版 MP4</a>。详见 <a href="./README.md#new-in-v05-hibit-real-pixel-art-from-flat-ai-art">English README</a>。</em>
 </p>
 
 ## 0.4 新功能：大升级
+
+<p align="center">
+  <img src="./src/v040/asf-v040-teaser.gif" alt="Agent Sprite Forge 0.4 teaser" width="720" />
+  <br />
+  <em>0.4 宣传预告：每一帧都是 ASF 的真实输出。</em>
+</p>
 
 | 实机测量 | 升级前 | 0.4 |
 |---|---:|---:|
@@ -138,7 +354,7 @@ Google 的 Antigravity CLI（`agy`）和 Codex CLI 一样内置生图模型，�
    python -m pip install "numpy>=1.26" "Pillow>=10.1" "scipy>=1.11"
    ```
 
-   Codex / Grok：`git clone https://github.com/0x0funky/agent-sprite-forge.git`，`python -m pip install -r requirements.txt`，然后 `python tools/install_skills.py --apply --host codex`（Grok 用 `--host grok`）。视频需要 ffmpeg 5.1+。
+   Codex / Grok / Antigravity：`git clone https://github.com/0x0funky/agent-sprite-forge.git`，`python -m pip install -r requirements.txt`，然后 `python tools/install_skills.py --apply --host codex`（Grok 用 `--host grok`，Antigravity CLI 1.5.16 以上用 `--host agents`）。视频需要 ffmpeg 5.1+。
 2. **原画：** `Use $generate2dsprite to make a master still of <你的角色>, side view, facing right, HD.`
 3. **整套动作：** `Use $video2dsprite to animate the approved master: idle, walk, run, attack, jump and hurt.`
 
