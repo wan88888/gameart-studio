@@ -1,5 +1,78 @@
 # Changelog
 
+## 1.1.2 — 2026-12-28 — a README one can read, and what each AI can do
+
+The README had grown to 1,490 lines. It is one page again, in all five languages; what stood in it is kept on pages by subject in `docs/`. New is a comparison: what Codex, Grok, Antigravity and Claude Code each make of the same request, with numbers and weak spots. Words and pictures only: no tool, no default, no route works differently.
+
+### Added
+
+- **[Which AI do you have?](docs/which-ai.md)** One fighter by four set-ups, one robot by four, two otters from one sentence. One subscription is enough; Claude Code needs a painter beside it.
+- **The movement from a clip, every drawing painted** (`painted-motion.md`, section 7): the way behind the set-up we liked best. A video model shows how body, hair and cloth move, the agent brings the chosen moments to the sprite's own dots, the painter paints every drawing clean. With it the short record that lets `painted_motion.py` read roughs you made yourself.
+- An address for whoever wants ASF in a product: hello@suixu.ai.
+
+### Changed
+
+- The long README is now nine pages in English and Traditional Chinese (`docs/`, `docs/zh-TW/`) and one page each in Simplified Chinese, Japanese and Korean (`docs/zh-CN/more.md`, `docs/ja/more.md`, `docs/ko/more.md`). The words were taken over as they were; only links and the list of folders were brought up to date.
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) gives dates for the posed guide figures.
+
+### How it was checked
+
+- Every link, picture and heading that 98 pages point to exists (`tools/check_links.py`).
+- The short record of section 7 was read by the tools as they are: the order to the painter and the finished drawings came out the same, byte for byte, as in the run it was taken from.
+- The comparison is one run each, on one Windows PC, on 2026-12-27.
+
+## 1.1.1 — 2026-12-27 — whole moves with Grok alone
+
+Whoever has only Grok now gets a whole move without another subscription. The guides of 1.1.0 did not say which way to take then; now they do. Only guides changed: no tool, no default, no other route works differently.
+
+### Changed
+
+- **Grok is the only painter: a move comes from its video tool**, one clip an action, read back onto the sprite's own dots (`pixel_motion.py`). `SKILL.md` and `painted-motion.md` say so at the place where the way is chosen.
+- **Read the figure before you move it** (`painted-motion.md`, section 1): how many arms there are and where each one ends, what each hand grips, the held thing from end to end. Two hands on one long handle are easily read as one arm with something on its back. The same reading belongs into the words of a clip.
+- **A blow down onto the ground, a jump, a flying kick** (`pixel-looks.md`, section 5): the words that `prepare` writes keep both feet on the ground and send a strike straight ahead. The guide now says which sentences to change before the clip is ordered.
+- What two numbers of `pixel_motion.py frames` mean: `torn` marks a drawing to look at, not one to throw away, and a large `firstFrameDiffers` alone is no fault (nine good clips had 650 to 1,310).
+
+### How it was checked
+
+- Grok 4.7 (Grok CLI) had only the guides and one finished sprite each time. A robot's hammer blow: one clip, 6 drawings, 20 minutes. The flying kick and the run of a new figure: three clips, 14 drawings, 22 minutes. Every drawing was looked at enlarged. One run each.
+- The same new figure by a Codex alone: 6 pictures, 28 drawings, 13 minutes.
+
+## 1.1.0 — 2026-12-27 — moves from words, things that turn, eight directions
+
+Until now every move of a character began with a video clip, or with its frames. Now the image model can design the move: it paints the key drawings from words, beside the finished sprite, and then the drawings between them. That needs no video route at all. Two more tools do what drawings alone do badly: a cart, a well or a statue that turns, takes light and breaks, and a small figure that walks in eight directions. **Nothing that worked before works differently**: one clip an action is still the default for a whole set, every look (HD, pixel, hibit, pixel looks) stays as it is, and no default model has changed.
+
+### Added
+
+- **Moves the image model designs** (`generate2dsprite`): `painted_motion.py`. `ask` writes the order for a sheet: six key drawings from words (`keys`), the painter's own drawings brought to the sprite's dots and colours and painted clean once more (`fit`), drawings between two finished ones (`between`) or in even steps (`even`), the second half of a stride (`swap`), the repair of one wrong thing in several drawings (`mend`). `read` finds the squares of the painting, brings every drawing to the sprite's size and palette and warns about a figure that came out larger or smaller, a limb that is missing or there twice, squares other than the order's. Hands, sleeves or whole legs can wear signal colours while they are painted, so that near and far stay apart; the tool chooses the colours by the sprite and takes them back afterwards. `hands` cuts every hand out for one more painting, large. `check` measures sliding feet and trembling, `join` writes the set with times and events. A walking leg that slides can be leaned by whole dots (`legs`).
+- **Things that turn, take light and break**: `solid_forms.py`. The agent builds the thing from plain solids, the image model paints its straight views on one sheet, `read` puts the painted dots back on the form. From then on `turn` gives any number of sides with normal maps, `break` its pieces, `slices` flat layers for engines that stack them, `page` one HTML file to turn, light and break it.
+- **Small figures in eight directions**: `eight_ways.py`. A plain body with joints, built to the measures of a painted design, stands and walks; the image model paints it side by side (five sides and three mirrored, or all eight); `read` gives every dot to its limb, keeps head and trunk of a side the same in every drawing, and `join` writes frames, normal maps, `clips.json` and a page to walk about on.
+- **Living maps take such a figure**: `"figures": {"hero": {"set": FOLDER}}` in the map file of `top_down.py`. It turns on a slant and stops on the slant it was going.
+- Guides: [painted-motion.md](skills/generate2dsprite/references/painted-motion.md), [turning-things.md](skills/generate2dsprite/references/turning-things.md), [eight-directions.md](skills/generate2dsprite/references/eight-directions.md), and in `SKILL.md` which way fits which wish.
+- Newer image models can be chosen by name, with their limits and prices as their makers' pages gave them on 2026-12-27: `gpt-image-2.6-sunburst`, `gpt-image-2.6-flare`, `gemini-nano-banana-3`. The defaults stay. `gpt-image-2` is marked as ending on 2027-02-10. None of the three has been called through a paid API by us yet.
+
+### Fixed
+
+- **Effects of pixelfx came out too dark** at their soft edges: the version of pixelfx that `fx_pixelfx.py` runs writes colours already multiplied by their transparency, and the Forge took them for plain ones. It now tests the checkout once and divides them back; `fx.json` says which it was.
+- **Two Antigravity runs at the same time could swap their pictures.** The route looked for the newest picture of any conversation. Now every run notes its own conversation, never touches another run's, and says so when it cannot tell (`ARTIFACT_COUNT`) instead of guessing.
+- **Five tools stopped in Codex's sandbox on Windows** when Codex had been set up without administrator rights (`[WinError 5]`): there a program may not start another one, and these share their work among several. They are `top_down.py`, `side_view.py`, `hd2d_pictures.py`, `hd2d_stage.py` and `key_poses.py`, all since 1.0. The work is now done in one process then, with a warning that it takes longer, and the results are the same. No browser starts in that sandbox either; `play` and `film` now say so, and what to do.
+- `layered-map-contract.md` named a command that does not exist (`map_bundle.py render`).
+- `forge_doctor.py --host-tools image_gen image_edit` works with spaces as well as with commas.
+
+### Changed
+
+- The guides no longer disagree about attacks: for ordinary pixel characters a clip with its torn frames painted again is the default, a move with hands, weapons or four legs is better designed by the painter.
+- The box filter and the 3 x 3 growth step of the shared modules were written anew, with the same results byte for byte.
+
+### How it was checked
+
+- One stone lion (walk, stamp), one fox girl (leap and strike), one umbrella boy (guard), a cart, a well and one smith in eight directions, all with these tools, 54 pictures with every rejected one and every trial: [docs/validation-2026-12-27.md](docs/validation-2026-12-27.md) says what went wrong and how often. All sets went through the packaging tools, and five of them were loaded in Godot 4.5.1.
+- Nine more agents had only the guides. Three Claude Sonnet 5.6 made a move, a figure in eight directions and two things that turn; one and the same robot got its blow from a Claude Opus 5.6 that painted through Codex, from a Codex alone and from an Antigravity alone; three more Codex made a move, a cannon that turns and breaks and an astronaut in eight directions, so a Codex subscription alone is enough for all three ways. 1 to 10 pictures each. Where they stumbled, guides and tools were changed.
+- One painter (Codex CLI; two pictures came from Antigravity), one Windows PC. Grok does not follow the picture of a form: with Grok alone stay with clips.
+
+### Older than the Forge
+
+- Key drawings, slices that are stacked and posed guide figures are nobody's property, and we do not call them ours: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## 1.0.2 — 2026-12-26 — houses that were black on an iPhone
 
 In a side view made with 1.0.0 or 1.0.1 every house was black in Safari, and so in every browser of an iPhone. Computers with Chrome or Edge showed it right. The page kept two things in one picture: the colours of the houses, and in its transparency how much each dot shines. Safari turns the colour of a fully transparent dot to black, and most dots of a house do not shine.
