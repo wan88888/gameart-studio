@@ -120,6 +120,13 @@ def read(path: Path) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def test_frames_are_listed_in_number_order(tmp_path):
+    """The order of gait_loop and animation_review, whose selections number these frames."""
+    for number in (1, 2, 9, 10, 16):
+        Image.new("RGBA", (4, 4)).save(tmp_path / f"sheet-{number}.png")
+    assert [path.name for path in E.list_frames(tmp_path)] == [f"sheet-{n}.png" for n in (1, 2, 9, 10, 16)]
+
+
 # --------------------------------------------------------------------------- B08-T1 key-residue gate
 
 def test_synthetic_pocket_fails(tmp_path):
@@ -953,14 +960,14 @@ def test_expand_ticks_rules():
 
 def test_cycles_stay_whole_and_tool_version_is_the_package_version(tmp_path):
     """Reviewer nit: a whole cycle count is re-emitted as an integer. D29: QA envelopes record the package
-    version 1.1.2."""
+    version 1.1.3."""
     clean = tmp_path / "clean"
     frames = write_frames(clean, [body(dx=d) for d in range(4)])
     selection = selection_v2(tmp_path / "sel.json", frames, 0, 4, [0, 1, 2, 3], [83, 83, 84, 83], cycles=2)
     manifest = E.package(options(clean, tmp_path / "out", fps=None, selection=str(selection)))
     assert manifest["cycles"] == 2 and isinstance(manifest["cycles"], int)
-    assert manifest["qa"]["tool"] == {"name": "engine_export.py", "version": "1.1.2"}
-    assert read(tmp_path / "out" / "provenance.json")["version"] == "1.1.2"
+    assert manifest["qa"]["tool"] == {"name": "engine_export.py", "version": "1.1.3"}
+    assert read(tmp_path / "out" / "provenance.json")["version"] == "1.1.3"
 
 
 def test_cli_summary_and_internal_errors(tmp_path, monkeypatch, capsys):
