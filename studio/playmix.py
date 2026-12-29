@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 import providers
 import storage
-from database import assets, deliveries, mix_keys, reviews
+from database import assets, deliveries, jobs, mix_keys, reviews
 from fastapi import HTTPException
 from sqlalchemy import select
 
@@ -167,6 +167,20 @@ def released(conn, project):
     return {a["id"]: a for a in families.values()}
 
 
+DIRECTION_FILES = ("set.json", "stand.png", "walk.png", "stand_normal.png", "walk_normal.png")
+
+
+def direction_folder(conn, root, project, uid):
+    job = conn.execute(
+        select(jobs.c.product, jobs.c.spec).where(
+            jobs.c.project == project, jobs.c.asset == uid, jobs.c.status == "done"
+        )
+    ).first()
+    if job and job.product and json.loads(job.spec).get("recipe", {}).get("tool") == "directions":
+        return root / job.product / "figure"
+    return None
+
+
 def manifest(conn, root, project):
     records = []
     for uid, a in released(conn, project).items():
@@ -192,4 +206,10 @@ def manifest(conn, root, project):
                 "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             }
         )
+        folder = direction_folder(conn, root, project, uid)
+        if folder:
+            records[-1]["directions"] = {
+                filename: hashlib.sha256(storage.cached(root, folder / filename).read_bytes()).hexdigest()
+                for filename in DIRECTION_FILES
+            }
     return {"schema": "studio.playmix.v1", "project": project, "assets": records}

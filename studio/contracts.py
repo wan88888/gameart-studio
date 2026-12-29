@@ -17,6 +17,7 @@ class Submission(BaseModel):
 
 
 class JobStatus(BaseModel):
+    tool: str = ""
     brief: str
     style: str
     size: str

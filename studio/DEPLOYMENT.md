@@ -94,13 +94,19 @@ curl -fsS http://127.0.0.1:8765/api/generate \
 
 ## 付费模型与凭据
 
-工作台默认走 Codex 图片生成，其他服务必须由管理员在模型管理页配置。读取仓库内的 Forge 能力目录，排除已退役的条目。OpenAI、Gemini、xAI、BytePlus 和 fal.ai 可提供图片或参考图编辑，视频由目录中的 xAI、BytePlus、fal.ai 图生视频模型提供。目录描述请求形状，实际可用性取决于供应商、区域和账号。当前版本只允许目录内的固定服务商与模型，不支持任意代理地址。
+工作台默认走 Codex 图片生成，其他服务必须由管理员在模型管理页配置。读取仓库内的 Forge 能力目录，使用 Forge 的停用规则。已公告但未到停用日的条目显示日期和替代建议，达到停用日或被 Forge 提前移除后禁止提交。历史默认模型失效时需要手动选择新模型。OpenAI、Gemini、xAI、BytePlus 和 fal.ai 可提供图片或参考图编辑，视频由目录中的 xAI、BytePlus、fal.ai 图生视频模型提供。目录描述请求形状，实际可用性取决于供应商、区域和账号。当前版本只允许目录内的固定服务商与模型，不支持任意代理地址。
 
 - 仅在可信本机或 HTTPS 团队站点填写密钥。默认以 Fernet 加密保存于数据库。首次保存时创建权限为 0600 的 `STUDIO_DATA/.provider-master`，不随素材包或 S3 发布。该文件和数据库一起泄露仍可能导致凭据泄露。生产环境建议首次配置前通过密钥管理工具为 API 和 Worker 注入相同的 `STUDIO_KEY_SECRET`，值为 URL 安全 Base64 编码的 32 字节随机数。外部密钥优先。迁移时需保留原密钥，切换加密密钥需重新录入服务商凭据。
 - 配置按整个部署共享。默认仅管理员可发起付费请求。管理员可逐个服务商授权创作者。只读成员不能提交。调用次数是手动配置的尝试上限，和美元、订阅额度、供应商余额无换算关系。变更、删除或停用配置会阻止旧授权继续用于新请求。
 - 付费任务在入队时验证模型、角色与确认次数，在发出请求前再次校验并扣减一次。上限不提前锁定，并行提交时以执行时余额为准。每次付费尝试仍通过专用 forge-python 启动器，在单独进程里读取管道传入的密钥，固定单一供应商和模型，在该次任务目录使用独立 Forge 账本并限制为一次付费请求。全局启动器、Codex 及其他任务的付费上限仍为 0。不会在供应商之间自动切换。
 - 集成端调用 `POST /api/generate` 时，在请求顶层提供 `paidModels`，每次付费生成填写一个完整模型 ID，重复使用同一模型时重复填写。列表的模型及次数必须与本次任务相符。图片项通过 `imageModel` 指定模型。动画项使用 `kind=animation` 和 `mode=ai`，指定动作和 `videoModel`，使用 `sprite` 表示图片序列，其他已授权视频模型使用上传角色图或同批角色原画。已有视频本机处理仍使用 `mode=video`。单任务付费重试需再次提交对应 `paidModels`。完成后可调用 `GET /api/video/{id}` 下载无声 MP4。
 - 本地预检不会验证账号权限和额度。使用供应商前请按 [团队迭代清单](ROADMAP.md) 进行小额验收。若要停用付费功能，请将默认模型改回 Codex 和图片序列，随后移除服务商密钥。
+
+### xAI 视频直传
+
+默认关闭。仅需自有上传地址的 xAI 团队可在 API 与 Worker 设置 `STUDIO_XAI_UPLOAD=1`，并配置可通过 HTTPS 写入的私有 S3 桶。每个 xAI 视频请求单独签发 15 分钟有效的 PUT 地址，写入 `studio/xai/` 下的随机 MP4 文件。浏览器不能指定上传地址。其他模型不会收到该地址。该选项不配置供应商密钥、不增加额度，也不自动切换模型。
+
+直传对象和 Studio 常规交付包分别存储，请为直传前缀设置合适的清理周期。Forge 仍要求供应商返回可下载的视频 URL 和有效回执，缺失时任务会报错。先检查目标桶与服务商记录，避免重复付费。
 
 ## PlayMix 项目同步与回调
 
@@ -115,6 +121,7 @@ curl -fsS http://127.0.0.1:8765/api/generate \
 
 - 读取 `GET /api/playmix/{project}/manifest`，携带 `Authorization: Bearer <项目令牌>`。协议版本为 `studio.playmix.v1`。每个素材家族仅发布版本号最高的已确认版本。未审核的新版不会覆盖已发布的旧版。
 - 通过同一凭据读取 `GET /api/playmix/{project}/files/{id}.png`。客户端校验 SHA-256，按差异下载并原子替换 `GameArtStudio/{project}/index.json`。游戏侧应以清单的 `assets` 为准，按 `family` 关联资源，按 `file` 定位 PNG，依据 `cols`、`rows`、`count`、`fps` 播放行优先的帧。历史文件保留。撤销凭据会阻止后续拉取，已下载的副本仍在本地。
+- 已确认的八方向角色还提供 `directions` 文件校验表。同步客户端通过 `GET /api/playmix/{project}/directions/{id}/{name}` 拉取站立和行走图集、对应的两张法线图及 `set.json`。读取本地清单中的 `set` 路径，按动作的 `rows` 选择方向，按 `ticks` 播放各帧，每秒 60 tick。这里只同步图集和配置，不发布 HTML 和源工程。
 - 按需为 API 和 Worker 设置 `STUDIO_PLAYMIX_CALLBACK` 并重启。接收地址由部署人员统一设置，支持 HTTPS 和本机回环 HTTP。启用凭据后新发生的事件才进入记录。未配置地址时只记录，过去记录不会补发。回调包含 `eventId`、`project`、`event`、`time` 以及相关任务或素材 ID。任务事件为 `job.done`、`job.failed`，审核事件为 `asset.submitted`、`asset.revise`、`asset.accepted`、`asset.pending`。
 - 校验请求头 `X-Studio-Time` 的毫秒时间戳和 `X-Studio-Signature`。后者为 HMAC-SHA256 十六进制摘要，输入为时间戳、英文句点和原始请求体拼接的字节。可复用 `studio/sync_playmix.py` 中的 `verify_callback`，允许五分钟时差。按项目选取密钥，验签后按 `eventId` 去重，成功返回 2xx。失败最多尝试 5 次。事件可重复或乱序，收到变更后重新读取清单。
 - 测试覆盖本机回调验签、增量拉取、切版、撤销和项目权限。实际游戏的清单加载逻辑由目标工程接入。

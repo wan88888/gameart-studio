@@ -68,6 +68,17 @@ def extract(skill, fields):
 
 def sources(spec):
     mode, kind = spec["mode"], spec["kind"]
+    if mode == "atelier":
+        r = spec["recipe"]
+        if r["codex"]:
+            yield extract(MEDIA, ["Generate"])
+        if r["tool"] in ("styles", "props", "world", "side"):
+            yield extract(MAP, GUIDES[MAP])
+        if r["tool"] not in ("styles", "props", "side"):
+            yield extract(SPRITE, ["Pipeline", "Acceptance"])
+        if r["tool"] == "walk":
+            yield extract(VIDEO, ["Motion and geometry rules", "Runtime and acceptance"])
+        return
     if mode not in ("fx", "map", "video"):
         yield extract(MEDIA, ["Generate"])
     if kind == "scene":

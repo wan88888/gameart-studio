@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 
 import access
 import assembly
+import atelier
 import forge
 import jobs as orders
 import media
@@ -308,6 +309,7 @@ def job_info(row):
                 "cancel_requested",
             )
         },
+        "tool": spec.get("recipe", {}).get("tool", ""),
         "verdict": json.loads(row["review"] or "{}").get("verdict"),
         "packaged": int(bool(row["product"])),
         "model": providers.active(spec),
@@ -367,12 +369,30 @@ def models(user: User):
     ready = server.logged_in()
     with server.db() as conn:
         entries = providers.catalog(conn, user["role"])
+        defaults = orders.preferences(conn)
+        catalog = forge.model_catalog(ready, entries)
+        for kind, key in (("image", "imageModel"), ("video", "videoModel")):
+            value = defaults.get(key, orders.PREFERENCES[key])
+            if value != forge.MOTION_MODE and not any(
+                m["id"] == value and m["kind"] == kind for m in catalog
+            ):
+                catalog.append(
+                    {
+                        "id": value,
+                        "kind": kind,
+                        "label": value,
+                        "provider": "历史配置",
+                        "enabled": False,
+                        "reason": "不可用",
+                        "notice": "模型已下架，请重新选择",
+                    }
+                )
         return {
             "codex": ready,
             "clip": bool(shutil.which("ffmpeg")),
-            "models": forge.model_catalog(ready, entries),
+            "models": catalog,
             "providers": list(entries.values()),
-            "defaults": orders.preferences(conn),
+            "defaults": defaults,
         }
 
 
@@ -414,6 +434,69 @@ def job_status(uid: str, project: Project):
     return job_info(get_job(project, uid))
 
 
+@app.post("/api/jobs/{uid}/unpack", dependencies=[Depends(writer)])
+def unpack(uid: str, project: Project):
+    """把已完成套图中的有效单件保存为可独立审核的素材。"""
+    with server.db(True) as conn:
+        row = (
+            conn.execute(
+                select(jobs)
+                .where(jobs.c.id == uid, jobs.c.project == project, jobs.c.status == "done")
+                .with_for_update()
+            )
+            .mappings()
+            .first()
+        )
+        if not row or not row["product"]:
+            raise HTTPException(404, "未找到成品")
+        production.asset_row(conn, project, row["asset"], lock=True)
+        spec = json.loads(row["spec"])
+        tool = spec.get("recipe", {}).get("tool")
+        folder = server.DATA / row["product"]
+        if tool == "props":
+            folder = folder / "props"
+            names = forge.load(storage.cached(server.DATA, folder / "names.json"))
+            parts = [
+                (key, names[key])
+                for key in (
+                    box["id"]
+                    for box in forge.load(storage.cached(server.DATA, folder / "boxes.json"))["items"]
+                )
+                if re.fullmatch(r"prop[0-9]{2}", key)
+            ]
+        elif tool == "styles":
+            parts = [
+                (f"style{i + 1}", f"{row['name']} · {i + 1} {title}")
+                for i, title in enumerate(spec["recipe"]["styles"])
+            ]
+        elif tool == "side":
+            parts = [("front", "正视底图"), ("depth", "深度图")]
+            if spec["recipe"]["shines"].strip():
+                parts.append(("light", "发光图"))
+        else:
+            raise ValueError("该任务没有可拆出的单件")
+        ids = []
+        for key, name in parts:
+            source = f"part:{uid}:{key}"
+            saved = conn.scalar(
+                select(assets.c.id).where(
+                    assets.c.project == project, assets.c.source == source, assets.c.trashed == 0
+                )
+            )
+            if not saved:
+                saved = server.insert(
+                    conn,
+                    name,
+                    row["kind"],
+                    atelier.single(storage.cached(server.DATA, folder / (key + ".png"))),
+                    source=source,
+                    project=project,
+                    prompt=spec["prompt"],
+                )
+            ids.append(saved)
+        return {"ids": ids}
+
+
 @app.get("/api/workflow/{uid}")
 def workflow(uid: str, project: Project):
     row = get_job(project, uid)
@@ -427,7 +510,10 @@ def workflow(uid: str, project: Project):
 @app.get("/api/preview/{uid}", response_class=HTMLResponse)
 def preview(uid: str, project: Project):
     row = get_job(project, uid)
-    if row["kind"] == "scene" and row["product"]:
+    if row["product"] and (
+        row["kind"] == "scene"
+        or json.loads(row["spec"]).get("recipe", {}).get("tool") in ("directions", "turn")
+    ):
         page = storage.cached(server.DATA, server.DATA / row["product"] / "preview/preview.html")
         if page.is_file():
             return HTMLResponse(
@@ -487,6 +573,7 @@ def collection(uid: str, project: Project):
 
 
 class Item(BaseModel):
+    recipe: atelier.Recipe | None = None
     styleId: str = ""
     profileId: str = ""
     promptId: str = ""
@@ -758,6 +845,20 @@ def mix_image(project: str, uid: str, auth: Annotated[HTTPAuthorizationCredentia
         if uid not in playmix.released(conn, project):
             raise HTTPException(404, "版本未发布")
         return FileResponse(storage.cached(server.DATA, server.DATA / (uid + ".png")), media_type="image/png")
+
+
+@app.get("/api/playmix/{project}/directions/{uid}/{name}", response_class=FileResponse)
+def mix_direction(
+    project: str, uid: str, name: str, auth: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
+):
+    with server.db() as conn:
+        playmix.authorize(conn, project, auth)
+        if name not in playmix.DIRECTION_FILES or uid not in playmix.released(conn, project):
+            raise HTTPException(404, "版本未发布")
+        folder = playmix.direction_folder(conn, server.DATA, project, uid)
+        if not folder:
+            raise HTTPException(404, "该素材没有八方向动画")
+        return FileResponse(storage.cached(server.DATA, folder / name))
 
 
 app.mount("/", StaticFiles(directory=server.WEB, html=True, check_dir=False), name="studio")

@@ -1,0 +1,57 @@
+{
+  "name": "scout",
+  "size": [26, 24, 34],
+  "look": "a little explorer in a long jacket and a red cap",
+  "joints": {
+    "body": { "at": [13, 12, 9] },
+    "head": { "at": [13, 12, 19] },
+    "arm": { "at": [18, 12, 17], "pair": true, "swings": 30 },
+    "leg": { "hip": [15.4, 12, 9], "ankle": [15.4, 12, 2.4], "pair": true }
+  },
+  "parts": [
+    {
+      "name": "cloth",
+      "color": "#3387bb",
+      "turned": [
+        [0, 5.6],
+        [8, 4.6],
+        [10, 4]
+      ],
+      "at": [13, 12, 8],
+      "of": "body"
+    },
+    { "name": "face", "color": "#f7c382", "ball": [13, 11, 23], "radius": [6, 5, 5.5], "of": "head" },
+    { "name": "cap", "color": "#e55339", "ball": [13, 12, 26], "radius": [6.6, 6.5, 4.8], "of": "head" },
+    { "name": "cap", "box": [8, 4, 25, 18, 10, 26], "of": "head" },
+    {
+      "name": "eyes",
+      "color": "#271d39",
+      "box": [10, 0, 21, 11.5, 9, 24],
+      "mirror": "x",
+      "mark": true,
+      "of": "head"
+    },
+    {
+      "name": "cloth",
+      "rod": [
+        [18, 12, 17],
+        [19.5, 12, 12]
+      ],
+      "radius": 2,
+      "of": "arm"
+    },
+    { "name": "face", "ball": [19.5, 12, 10.5], "radius": 1.9, "of": "arm" },
+    {
+      "name": "leather",
+      "color": "#513743",
+      "rod": [
+        [15.4, 12, 9],
+        [15.4, 12, 3]
+      ],
+      "radius": 2,
+      "of": "leg thigh"
+    },
+    { "name": "leather", "box": [13.35, 8, 0, 17.5, 14, 3], "of": "leg foot" }
+  ],
+  "moves": { "walk": { "step": 2, "drawings": 4, "beat": 6 } }
+}

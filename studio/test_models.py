@@ -2,10 +2,12 @@
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,7 +18,7 @@ import webapp
 from fastapi.testclient import TestClient
 from test_platform import sandbox
 
-IMAGE = "openai/gpt-image-2"
+IMAGE = "openai/gpt-image-2.6-sunburst"
 VIDEO = "xai/grok-imagine-video-1.5"
 SECRET = "not-a-real-studio-credential"
 
@@ -159,9 +161,43 @@ class ModelTests(unittest.TestCase):
             self.api.post("/api/retry", json={"id": uid, "paidModels": [IMAGE]}).status_code, 200
         )
 
+    def test_retirement_on_calendar_boundary(self):
+        old = "openai/gpt-image-2"
+        self.configure("openai")
+        with patch.object(forge.native_models, "TODAY", date(2027, 2, 9)):
+            item = next(m for m in self.api.get("/api/models").json()["models"] if m["id"] == old)
+            self.assertTrue(item["enabled"])
+            self.assertIn("2027-02-10", item["notice"])
+            providers.validate(old, forge.MOTION_MODE)
+        with patch.object(forge.native_models, "TODAY", date(2027, 2, 10)):
+            self.assertNotIn(old, providers.choices())
+            self.assertFalse(
+                any(m["id"] == old and m["enabled"] for m in self.api.get("/api/models").json()["models"])
+            )
+            with self.assertRaisesRegex(ValueError, "停用"):
+                providers.validate(old, forge.MOTION_MODE)
+
+    def test_xai_direct_upload_dry_run(self):
+        (self.root / "prompt.txt").write_text("video")
+        with (
+            patch.dict(os.environ, STUDIO_XAI_UPLOAD="1", STUDIO_S3_BUCKET="test"),
+            patch("storage.client") as client,
+        ):
+            client.return_value.generate_presigned_url.return_value = (
+                "https://example.invalid/upload?token=private"
+            )
+            _, receipt = providers.route(
+                self.root, VIDEO, [forge.ROOT / "src/v040/aria-master.png"], seconds=4, dry=True
+            )
+            self.assertNotIn("private", json.dumps(receipt))
+            self.assertEqual(client.return_value.generate_presigned_url.call_args.kwargs["HttpMethod"], "PUT")
+            client.return_value.generate_presigned_url.return_value = "http://example.invalid/upload"
+            with self.assertRaisesRegex(ValueError, "HTTPS"):
+                providers.route(self.root, VIDEO, [], seconds=4, dry=True)
+
     def test_native_dry_run(self):
         (self.root / "prompt.txt").write_text("test dry run")
-        for model in (IMAGE, VIDEO):
+        for model in (IMAGE, "openai/gpt-image-2.6-flare", "gemini/gemini-nano-banana-3", VIDEO):
             _, receipt = providers.route(
                 self.root,
                 model,

@@ -26,8 +26,8 @@ export function Spreadsheet({ ctx }: { ctx: Context }) {
     request<Catalog>('models')
       .then((c) => {
         models(c)
-        choose(c.defaults.imageModel)
-        motion(c.defaults.videoModel)
+        choose(c.defaults.imageModel || 'codex-image_gen')
+        motion(c.defaults.videoModel || 'sprite')
       })
       .catch((e) => warn(e.message))
   }, [])
@@ -69,7 +69,11 @@ export function Spreadsheet({ ctx }: { ctx: Context }) {
     warn('')
     try {
       await request('generate', {
-        items: rows.map((r) => ({ ...r, imageModel: image, videoModel: video })),
+        items: rows.map((r) => ({
+          ...r,
+          imageModel: r.mode === 'fx' || (r.kind === 'animation' && video !== 'sprite') ? undefined : image,
+          videoModel: r.kind === 'animation' ? video : undefined,
+        })),
         batch: true,
         paidModels,
       })
@@ -131,6 +135,7 @@ export function Spreadsheet({ ctx }: { ctx: Context }) {
                       .map((m) => (
                         <option key={m.id} value={m.id} disabled={!m.enabled}>
                           {m.provider} · {m.label}
+                          {m.notice && ' · ' + m.notice}
                           {m.id !== 'codex-image_gen' ? ' · 付费' : ''}
                         </option>
                       ))}

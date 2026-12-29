@@ -22,6 +22,7 @@ def sandbox(test):
                 "STUDIO_DATABASE_URL": "",
                 "STUDIO_REDIS_URL": "",
                 "STUDIO_S3_BUCKET": "",
+                "STUDIO_XAI_UPLOAD": "0",
                 "STUDIO_PLAYMIX_CALLBACK": "",
                 "STUDIO_HOSTS": "",
             },

@@ -1,0 +1,14 @@
+{
+  "name": "chest",
+  "size": [26, 20, 22],
+  "look": "treasure chest with golden trim and a brass lock",
+  "views": ["front", "right", "top"],
+  "pieces": 6,
+  "parts": [
+    { "name": "case", "color": "#3387bb", "box": [2, 3, 0, 24, 17, 15] },
+    { "name": "gold", "color": "#edb745", "box": [2, 3, 8, 24, 17, 10], "mark": true },
+    { "name": "gold", "box": [4, 3, 0, 6, 17, 15], "mark": true, "mirror": "x" },
+    { "name": "lock", "color": "#493639", "box": [10, 2, 6, 16, 4, 12] },
+    { "name": "gold", "box": [12, 1, 8, 14, 3, 10] }
+  ]
+}

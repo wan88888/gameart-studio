@@ -31,6 +31,7 @@ export function ProviderKeys({
           ))}
         </select>
       </label>
+      {provider.directUpload && <small>xAI 视频已启用服务端 S3 直传，生成前请确认存储桶和供应商权限。</small>}
       <KeyForm
         key={provider.id + provider.remaining + provider.configured}
         provider={provider}

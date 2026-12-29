@@ -6,30 +6,25 @@ import os
 import subprocess
 import uuid
 from collections import Counter
-from functools import lru_cache
 from pathlib import Path
 
 import database
 import forge
+import storage
 from cryptography.fernet import Fernet, InvalidToken
 from database import jobs, providers, users
 from sqlalchemy import select
 
-
-@lru_cache
-def registry():
-    return forge.load(forge.SKILLS / "generate2dmedia/references/capabilities.json")
+registry = forge.native_models.capabilities
 
 
-@lru_cache
 def choices():
     data = registry()
-    retired = {(r["provider"], r["model"]) for r in data["retired"]}
     return {
         f"{p}/{m}": record
         for p, entry in data["providers"].items()
         for m, record in entry["models"].items()
-        if (p, m) not in retired and (record["kind"] == "image" or record.get("video", {}).get("i2v"))
+        if forge.model_policy(p, m, record)[0]
     }
 
 
@@ -107,12 +102,15 @@ def catalog(conn, role):
             "remaining": saved[p]["remaining"] if p in saved else 0,
             "editors": bool(p in saved and saved[p]["editors"]),
             "kinds": entry["kinds"],
+            "directUpload": p == "xai" and os.getenv("STUDIO_XAI_UPLOAD") == "1",
         }
         for p, entry in registry()["providers"].items()
     }
 
 
 def active(spec):
+    if spec.get("mode") == "atelier":
+        return forge.IMAGE_MODEL if spec["recipe"]["codex"] else None
     if spec.get("mode") in ("map", "video", "fx") or not spec.get("kind"):
         return None
     if spec["kind"] == "animation" and spec.get("videoModel", forge.MOTION_MODE) != forge.MOTION_MODE:
@@ -133,6 +131,8 @@ def authorize(conn, specs, confirmed, actor):
         model = paid(spec)
         if not model:
             continue
+        if model not in choices():
+            raise ValueError("模型不存在或已停用，请重新选择模型")
         if not actor or model not in confirmed:
             raise ValueError("请明确确认本次付费模型和请求次数")
         name = model.split("/", 1)[0]
@@ -208,7 +208,13 @@ def route(folder, model, refs, size="", seconds=0, dry=False):
     """Call the native route layer via a dedicated process with one provider and one model."""
     from workflows import record
 
-    kind = choices()[model]["kind"]
+    capability = choices().get(model)
+    if not capability:
+        raise ValueError("模型不存在或已停用，请重新选择模型")
+    kind = capability["kind"]
+    target = None
+    if kind == "video" and model.startswith("xai/") and os.getenv("STUDIO_XAI_UPLOAD") == "1":
+        target = storage.xai_target()
     key = "studio-dry-run-placeholder" if dry else reserve(folder, model)
     payload = {
         "model": model,
@@ -218,6 +224,7 @@ def route(folder, model, refs, size="", seconds=0, dry=False):
         "folder": str(folder),
         "key": key,
         "dry": dry,
+        "uploadUrl": target,
     }
     try:
         result = subprocess.run(

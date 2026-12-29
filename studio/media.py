@@ -112,6 +112,8 @@ def detect_grid(im):
 
 
 def process(im, spec):
+    if spec.get("unpremultiply") is True:
+        im = Image.fromarray(sprites.fx_pixelfx.straight_alpha(np.asarray(im.convert("RGBA"))))
     if spec.get("cutout") or spec.get("trim"):
         im = sprites.border_cut(im, bounded(spec.get("tolerance", 32), 0, 180), bool(spec.get("cutout")))
         if spec.get("trim"):

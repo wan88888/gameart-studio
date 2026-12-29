@@ -23,6 +23,7 @@ if __name__ == "__main__":
         ),
         TemporaryDirectory(dir=server.ROOT / "outputs") as folder,
         patch("server.logged_in", return_value=True),
+        patch("forge.image", side_effect=AssertionError("测试不得调用 Codex")),
         patch("media.generate", side_effect=ValueError("测试环境不调用模型")),
         patch("providers.route", side_effect=AssertionError("测试不得访问付费服务")),
     ):

@@ -6,7 +6,15 @@ import { api, type Context, type Job, request, download } from './core'
 export const effects = ['sequence', 'fx', 'ai']
 export const effectNames = ['AI 动态序列', '程序化粒子', 'AI 单张特效']
 export const actions = ['待机', '行走', '奔跑', '跳跃', '施法', '受击']
-type Model = { id: string; kind: string; provider: string; label: string; enabled: boolean; reason: string }
+type Model = {
+  id: string
+  kind: string
+  provider: string
+  label: string
+  enabled: boolean
+  reason: string
+  notice?: string
+}
 type Provider = {
   id: string
   name: string
@@ -14,6 +22,7 @@ type Provider = {
   enabled: boolean
   remaining: number
   editors: boolean
+  directUpload: boolean
   kinds: string[]
 }
 type Defaults = { imageModel: string; videoModel: string; effects: string; fps: number }
@@ -35,7 +44,12 @@ export function Models({ ctx }: { ctx: Context }) {
     try {
       const result = await request<Catalog>('models')
       setState(result)
-      edit(result.defaults)
+      edit(
+        Object.assign(
+          { imageModel: 'codex-image_gen', videoModel: 'sprite', effects: 'sequence', fps: 10 },
+          result.defaults,
+        ),
+      )
     } catch (e) {
       ctx.notify((e as Error).message)
     } finally {
@@ -62,6 +76,7 @@ export function Models({ ctx }: { ctx: Context }) {
       .map((m) => (
         <option key={m.id} value={m.id} disabled={!m.enabled && m.id !== 'codex-image_gen'}>
           {m.label}
+          {m.notice && ' · ' + m.notice}
           {!m.enabled ? ' · ' + m.reason : ''}
         </option>
       ))
@@ -144,7 +159,10 @@ export function Models({ ctx }: { ctx: Context }) {
                 .map((m) => (
                   <div key={m.id} className="row">
                     <div className="grow">
-                      <strong>{m.label}</strong>
+                      <strong>
+                        {m.label}
+                        {m.notice && ' · ' + m.notice}
+                      </strong>
                       <small>
                         {m.provider} · {m.reason}
                       </small>
@@ -258,6 +276,19 @@ export function Board({
   )
 }
 export function Bundle({ job, ctx }: { job: Job; ctx: Context }) {
+  const [unpacking, lock] = useState(false)
+  async function unpack() {
+    lock(true)
+    try {
+      const result = await request<{ ids: string[] }>('jobs/' + job.id + '/unpack', {})
+      await ctx.refresh()
+      ctx.notify('已在素材库保存 ' + result.ids.length + ' 件独立素材')
+    } catch (e) {
+      ctx.notify((e as Error).message)
+    } finally {
+      lock(false)
+    }
+  }
   const set = ctx.jobs.filter((j) => j.batch === job.batch)
   const group = !!job.batch && set.every((j) => j.status === 'done' && j.packaged)
   return (
@@ -268,6 +299,11 @@ export function Bundle({ job, ctx }: { job: Job; ctx: Context }) {
           资源包
         </button>
       ) : null}
+      {job.packaged && ['props', 'styles', 'side'].includes(job.tool) && ctx.role !== 'viewer' && (
+        <button className="btn" disabled={unpacking} onClick={unpack}>
+          分件入库
+        </button>
+      )}
       {group && (
         <button
           className="btn"
@@ -279,9 +315,9 @@ export function Bundle({ job, ctx }: { job: Job; ctx: Context }) {
           下载整套
         </button>
       )}
-      {job.packaged && job.cells ? (
+      {job.packaged && (job.cells || ['turn', 'directions', 'world'].includes(job.tool)) ? (
         <button className="btn" onClick={() => window.open(api('preview/' + job.id), '_blank', 'noopener')}>
-          试玩地图
+          {job.tool === 'turn' ? '旋转与破碎' : job.tool === 'directions' ? '试玩角色' : '试玩地图'}
         </button>
       ) : null}
     </div>

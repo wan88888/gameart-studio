@@ -29,6 +29,8 @@ export function AssetFeedback({ ctx, asset: a, job }: { ctx: Context; asset: Ass
   }
   function revise() {
     if (!job) return
+    if (job.mode === 'atelier')
+      return ctx.launch('atelier', { mode: job.tool, revisionOf: a.id, name: job.name, prompt: job.brief })
     const templates = Object.fromEntries(
       Object.entries(job.templates).filter(([, id]) => ctx.presets.some((p) => p.id === id)),
     )

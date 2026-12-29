@@ -1,0 +1,125 @@
+.forge-tools {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 9px;
+  margin-bottom: 22px;
+}
+.forge-tools .btn {
+  height: auto;
+  min-height: 44px;
+  white-space: normal;
+  padding: 8px 4px;
+}
+.forge-order h2 + p {
+  margin-top: 10px;
+}
+.forge-order input[type='color'] {
+  width: 70px;
+  height: 42px;
+  padding: 4px;
+  border-radius: 9px;
+}
+.forge-order .row > label.grow {
+  flex: 1 1 0;
+  min-width: 100px;
+}
+.forge-order article {
+  border-top: 1px solid var(--line);
+  padding-top: 15px;
+  overflow-wrap: anywhere;
+}
+.forge-sample {
+  background: #3e4450;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  min-height: 208px;
+}
+.forge-sample img,
+.forge-result img {
+  image-rendering: pixelated;
+  object-fit: contain;
+  width: 100%;
+  height: 180px;
+}
+.forge-result,
+.forge-result img {
+  width: 62px;
+  height: 62px;
+  border-radius: 9px;
+}
+.pixel-scroll {
+  max-height: 480px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.pixel-scroll canvas {
+  display: block;
+  touch-action: none;
+  image-rendering: pixelated;
+  cursor: crosshair;
+}
+.trial-grid {
+  display: grid;
+  aspect-ratio: 1.5;
+  grid-template-columns: repeat(12, 1fr);
+  grid-template-rows: repeat(8, 1fr);
+  background-size: cover;
+  background-position: center;
+}
+.trial-grid button {
+  border: 1px solid #fff6;
+  color: white;
+  font-weight: bold;
+}
+.trial-grid button:hover {
+  border-color: var(--accent);
+}
+.trial-grid [data-land='x'] {
+  background: #242233bc;
+}
+.trial-grid [data-land='s'] {
+  background: #009475;
+}
+.trial-grid [data-land='e'] {
+  background: var(--deep);
+}
+@media (max-width: 1280px) {
+  .forge-tools {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 1100px) {
+  .forge-tools {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .forge-order {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .forge-tools {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.hand-area {
+  position: relative;
+  align-self: center;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+.hand-area img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 420px;
+  image-rendering: pixelated;
+}
+.hand-area span {
+  position: absolute;
+  background: #fd79313d;
+  border: 2px solid #ff6c2b;
+  pointer-events: none;
+}

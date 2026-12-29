@@ -46,14 +46,39 @@ def sync(client, project, folder):
         name = row["id"] + ".png"
         dest = folder / name
         row["file"] = name
-        if dest.exists() and hashlib.sha256(dest.read_bytes()).hexdigest() == row["sha256"]:
-            continue
-        response = client.get(prefix + "/files/" + name)
-        response.raise_for_status()
-        if hashlib.sha256(response.content).hexdigest() != row["sha256"]:
-            raise ValueError("素材校验失败")
-        atomic(dest, response.content)
-        changes += 1
+        downloads = [(dest, "/files/" + name, row["sha256"])]
+        if "directions" in row:
+            extra = row["directions"]
+            if not isinstance(extra, dict) or set(extra) != {
+                "set.json",
+                "stand.png",
+                "walk.png",
+                "stand_normal.png",
+                "walk_normal.png",
+            }:
+                raise ValueError("八方向文件清单无效")
+            sub = folder / row["id"]
+            if sub.is_symlink():
+                raise ValueError("动画目录不能是符号链接")
+            sub.mkdir(exist_ok=True)
+            row["set"] = row["id"] + "/set.json"
+            for filename, digest in extra.items():
+                downloads.append((sub / filename, "/directions/" + row["id"] + "/" + filename, digest))
+        updated = False
+        for path, route, digest in downloads:
+            if (
+                path.is_file()
+                and not path.is_symlink()
+                and hashlib.sha256(path.read_bytes()).hexdigest() == digest
+            ):
+                continue
+            response = client.get(prefix + route)
+            response.raise_for_status()
+            if hashlib.sha256(response.content).hexdigest() != digest:
+                raise ValueError("素材校验失败")
+            atomic(path, response.content)
+            updated = True
+        changes += int(updated)
     atomic(folder / "index.json", json.dumps(doc, ensure_ascii=False, indent=2).encode())
     return changes
 

@@ -183,9 +183,7 @@ export function WorkspaceDialog({
               {[
                 [latest(state.assets).length, '素材'],
                 [
-                  state.jobs.filter(
-                    (j) => j.status === 'done' && !['video', 'fx', 'map', 'i2v'].includes(j.mode),
-                  ).length,
+                  state.jobs.filter((j) => j.status === 'done' && j.model && j.mode !== 'i2v').length,
                   '生图成功',
                 ],
                 [state.jobs.filter((j) => j.status === 'failed').length, '任务失败'],

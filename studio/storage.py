@@ -18,6 +18,28 @@ def client():
     )
 
 
+def xai_target():
+    """A separate, short-lived PUT target per authorized xAI video request."""
+    from urllib.parse import urlsplit
+
+    bucket = os.getenv("STUDIO_S3_BUCKET")
+    if not bucket:
+        raise ValueError("xAI 视频直传需配置 STUDIO_S3_BUCKET")
+    try:
+        target = client().generate_presigned_url(
+            "put_object",
+            Params={"Bucket": bucket, "Key": "studio/xai/" + uuid.uuid4().hex + ".mp4"},
+            ExpiresIn=900,
+            HttpMethod="PUT",
+        )
+        parsed = urlsplit(target)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError()
+    except Exception as e:
+        raise ValueError("无法创建 xAI 直传地址，请检查 S3 的 HTTPS 端点和凭据") from e
+    return target
+
+
 def key(root, path):
     return "studio/" + path.resolve().relative_to(root.resolve()).as_posix()
 

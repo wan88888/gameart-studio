@@ -1,0 +1,884 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  Box,
+  Compass,
+  Footprints,
+  Flame,
+  Grid3X3,
+  Map,
+  Palette,
+  Pencil,
+  Scissors,
+  Sparkles,
+  Film,
+  Undo2,
+} from 'lucide-react'
+import {
+  type Context,
+  type Asset,
+  dataURL,
+  source,
+  file,
+  request,
+  Upload,
+  Gallery,
+  Dialog,
+  clock,
+} from './core'
+import { Bundle, type Catalog } from './Production'
+import './atelier.css'
+
+const tools = [
+  [
+    'directions',
+    '八方向角色',
+    'animation',
+    Compass,
+    '生成站立与四帧行走图集，含法线、脚底锚点、步点事件和可操作的角色预览。',
+  ],
+  [
+    'paint',
+    '精绘动作',
+    'animation',
+    Film,
+    '用同一张角色原画分两次绘制关键姿势与精修图，逐帧对齐后检查抖动和滑步。',
+  ],
+  [
+    'refine',
+    '补帧与修复',
+    'animation',
+    Sparkles,
+    '复用精绘动作的原始关键帧。可只做本地质检，或指定一帧修复后再补帧。',
+  ],
+  [
+    'walk',
+    '四拍行走',
+    'animation',
+    Footprints,
+    '上传横排两格等宽透明像素图。左边站立，右边抬脚，身体对齐且朝向正面或背面。',
+  ],
+  [
+    'turn',
+    '旋转道具',
+    'item',
+    Box,
+    '按模板生成多角度序列、法线、分层切片与碎片，在预览中拖动旋转或触发破碎。',
+  ],
+  [
+    'props',
+    '道具套图',
+    'item',
+    Grid3X3,
+    '按行列拆分纯色底道具，独立抠图、还原像素并重新打包。资源包内含单图、名称对照与裁切坐标。',
+  ],
+  [
+    'styles',
+    '场景风格探索',
+    'scene',
+    Palette,
+    '同一场景绘制多种风格，交付对比图和每种风格的原图。场景与每条风格说明至少 24 字。',
+  ],
+  [
+    'side',
+    '横版场景贴图',
+    'scene',
+    Box,
+    '上传正视的横版场景部件。按原比例放到 1536 × 1024 的底板上，生成深度图，可另附发光贴图。',
+  ],
+  [
+    'world',
+    '地图试玩',
+    'scene',
+    Map,
+    '把八方向角色放进底图。图片居中裁切至 480 × 320，标记障碍和起终点后即可导出试玩页面与地图包。',
+  ],
+  [
+    'matte',
+    '抠图与像素化',
+    'character',
+    Scissors,
+    '适合纯色背景或透明素材。清理边缘并裁切留白，可同时统一角色高度与色数。',
+  ],
+  [
+    'effects',
+    '特效图集处理',
+    'effect',
+    Flame,
+    '上传等距透明特效图集，修正预乘透明度、匹配色板并检查边缘截断。图集最大 419 万像素，有空帧时仅保留图集和预览。',
+  ],
+  [
+    'edit',
+    '像素修补',
+    'item',
+    Pencil,
+    '在不超过 512 × 512 的原图上点选或拖动修补。保留原图，输出修改记录和修补前后对比。',
+  ],
+] as const
+type Tool = (typeof tools)[number][0]
+type Dot = [number, number, string]
+const lines = (text: string) =>
+  text
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean)
+const poses =
+  '右脚落地，左臂前摆\n重心移到右脚，身体略下沉\n左腿向前经过，身体抬高\n左脚落地，右臂前摆\n重心移到左脚，身体略下沉\n右腿经过，准备回到第一帧'
+const manners =
+  '明亮的海岛像素风，浅青色海水搭配柔和的奶油白建筑，阴影使用深蓝色块。\n复古手绘水彩风，赭石屋顶、灰绿色植物和略带毛边的墨线，画面疏朗。\n暮色中的奇幻小镇，深紫色阴影配暖橙色灯光，像素轮廓清晰，细节丰富。'
+
+function Pixels({ url, dots, change }: { url: string; dots: Dot[]; change: (d: Dot[]) => void }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const [im, load] = useState<HTMLImageElement>(),
+    [ink, color] = useState('#fa692d'),
+    [erase, toggle] = useState(false)
+  useEffect(() => {
+    const img = new Image()
+    img.onload = () => load(img)
+    img.src = url
+  }, [url])
+  const tooLarge = im && Math.max(im.width, im.height) > 512
+  useEffect(() => {
+    const c = canvas.current?.getContext('2d')
+    if (!c || !im || tooLarge) return
+    c.clearRect(0, 0, im.width, im.height)
+    c.drawImage(im, 0, 0)
+    for (const [x, y, v] of dots) {
+      if (v === 'erase') c.clearRect(x, y, 1, 1)
+      else {
+        c.fillStyle = v
+        c.fillRect(x, y, 1, 1)
+      }
+    }
+  }, [im, dots, tooLarge])
+  if (tooLarge) return <small className="error">图片过大，请先使用抠图与像素化或图片后处理缩小尺寸。</small>
+  function draw(e: React.PointerEvent<HTMLCanvasElement>) {
+    const el = e.currentTarget,
+      b = el.getBoundingClientRect()
+    const x = Math.floor(((e.clientX - b.left) * el.width) / b.width),
+      y = Math.floor(((e.clientY - b.top) * el.height) / b.height)
+    if (x < 0 || y < 0 || x >= el.width || y >= el.height || dots.length >= 1024) return
+    const last = dots.at(-1)
+    if (e.type === 'pointermove' && last?.[0] === x && last[1] === y) return
+    change([...dots, [x, y, erase ? 'erase' : ink]])
+  }
+  return (
+    <div className="stack compact">
+      <div className="row wrap">
+        <input
+          aria-label="画笔颜色"
+          type="color"
+          value={ink}
+          onChange={(e) => {
+            color(e.target.value)
+            toggle(false)
+          }}
+        />
+        <button className={'btn ' + (erase ? 'selected' : '')} onClick={() => toggle(!erase)}>
+          橡皮擦
+        </button>
+        <button className="btn" disabled={!dots.length} onClick={() => change(dots.slice(0, -1))}>
+          <Undo2 />
+          撤销
+        </button>
+        <small>{dots.length} / 1024</small>
+      </div>
+      <div className="pixel-scroll checked">
+        <canvas
+          aria-label="像素画布"
+          ref={canvas}
+          width={im?.width || 1}
+          height={im?.height || 1}
+          style={{ width: Math.max(360, (im?.width || 1) * 6) }}
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId)
+            draw(e)
+          }}
+          onPointerMove={(e) => {
+            if (e.buttons === 1) draw(e)
+          }}
+        />
+      </div>
+    </div>
+  )
+}
+
+function HandArea({ url, box, update }: { url: string; box: number[]; update: (v: number[]) => void }) {
+  const start = useRef<number[]>([])
+  function position(e: React.PointerEvent<HTMLDivElement>) {
+    const b = e.currentTarget.getBoundingClientRect()
+    return [(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height].map((v) =>
+      Math.min(1, Math.max(0, v)),
+    )
+  }
+  return (
+    <div
+      className="hand-area checked"
+      onPointerDown={(e) => {
+        start.current = position(e)
+        e.currentTarget.setPointerCapture(e.pointerId)
+      }}
+      onPointerMove={(e) => {
+        if (!e.currentTarget.hasPointerCapture(e.pointerId) || !start.current.length) return
+        const [x, y] = start.current,
+          [a, b] = position(e)
+        update([Math.min(x, a), Math.min(y, b), Math.max(x, a), Math.max(y, b)])
+      }}
+    >
+      <img src={url} draggable={false} alt="拖动框选一只手" />
+      {box.length > 0 && (
+        <span
+          style={{
+            left: box[0] * 100 + '%',
+            top: box[1] * 100 + '%',
+            width: (box[2] - box[0]) * 100 + '%',
+            height: (box[3] - box[1]) * 100 + '%',
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+function Terrain({ url, grid, change }: { url: string; grid: string; change: (value: string) => void }) {
+  const [brush, set] = useState('x')
+  const labels: Record<string, string> = { x: '障碍', '.': '可走', s: '起点', e: '终点' }
+  return (
+    <div className="stack compact">
+      <div className="row wrap">
+        {Object.entries(labels).map(([key, name]) => (
+          <button key={key} className={'btn ' + (key === brush ? 'selected' : '')} onClick={() => set(key)}>
+            {name}
+          </button>
+        ))}
+      </div>
+      <div className="trial-grid" style={{ backgroundImage: 'url(' + url + ')' }}>
+        {Array.from(grid, (c, i) => (
+          <button
+            key={i}
+            title={labels[c]}
+            data-land={c}
+            onClick={() => {
+              const copy = [...grid]
+              if ('se'.includes(c)) return
+              if ('se'.includes(brush)) copy[copy.indexOf(brush)] = '.'
+              copy[i] = brush
+              change(copy.join(''))
+            }}
+          >
+            {'se'.includes(c) ? labels[c].slice(0, 1) : ''}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+export function Atelier({ ctx }: { ctx: Context }) {
+  const [tool, choose] = useState<Tool>(tools.find(([t]) => t === ctx.draft?.mode)?.[0] || 'directions')
+  return (
+    <>
+      <div className="page-head">
+        <h1>精灵工坊</h1>
+        <button className="btn" onClick={() => ctx.go('queue')}>
+          任务队列
+        </button>
+      </div>
+      <div className="forge-tools">
+        {tools.map(([id, title, , Icon]) => (
+          <button
+            key={id}
+            aria-pressed={tool === id}
+            className={'btn ' + (tool === id ? 'selected' : '')}
+            onClick={() => choose(id)}
+          >
+            <Icon />
+            {title}
+          </button>
+        ))}
+      </div>
+      <Order key={tool} ctx={ctx} tool={tool} />
+    </>
+  )
+}
+
+function Order({ ctx, tool }: { ctx: Context; tool: Tool }) {
+  const [, title, kind, , hint] = tools.find(([id]) => id === tool)!
+  const draft = ctx.draft?.mode === tool ? ctx.draft : undefined
+  const [name, setName] = useState(draft?.name || ''),
+    [prompt, write] = useState(
+      draft?.prompt || (tool === 'paint' ? '侧面行走，手臂自然交替摆动，保持原角色服饰。' : ''),
+    )
+  const [url, setURL] = useState(''),
+    [picker, pick] = useState(false),
+    [busy, lock] = useState(false),
+    [error, warn] = useState(''),
+    [connected, connect] = useState(false)
+  const [color, tint] = useState('#3387bb'),
+    [mirror, reflect] = useState(true),
+    [form, shape] = useState('chest'),
+    [angles, spin] = useState(16)
+  const [rows, setRows] = useState(2),
+    [cols, setCols] = useState(3),
+    [labels, list] = useState(''),
+    [fps, speed] = useState(10)
+  const [pixels, pixelate] = useState(true),
+    [height, resize] = useState(64),
+    [colors, limit] = useState(40),
+    [key, bg] = useState('auto')
+  const [ramp, setRamp] = useState(''),
+    [unpremultiply, correct] = useState(false)
+  const [tween, between] = useState(false),
+    [fix, mend] = useState(''),
+    [frame, select] = useState(1),
+    [loop, cycle] = useState(true),
+    [keys, setKeys] = useState(poses)
+  const [foreground, describe] = useState(''),
+    [shines, emit] = useState('')
+  const [view, face] = useState('above'),
+    [styles, compare] = useState(manners),
+    [dots, change] = useState<Dot[]>([])
+  const [grip, grasp] = useState(''),
+    [box, mark] = useState<number[]>([]),
+    [hands, retouch] = useState(false)
+  const [terrain, draw] = useState('.'.repeat(37) + 's' + '.'.repeat(19) + 'e' + '.'.repeat(38))
+  const [ai, paint] = useState(false),
+    [prior, usePrior] = useState(draft?.reference || '')
+  const choices = ctx.jobs.filter(
+    (j) =>
+      j.status === 'done' &&
+      j.tool === (tool === 'world' ? 'directions' : 'paint') &&
+      ctx.assets.some((a) => a.id === j.asset),
+  )
+  const previous = choices.find((j) => j.id === (prior || choices[0]?.id))
+  const needsPrior = tool === 'world' || tool === 'refine'
+  const optional = ['directions', 'turn', 'props'].includes(tool)
+  const codex = optional
+    ? ai
+    : tool === 'paint' ||
+      tool === 'styles' ||
+      tool === 'side' ||
+      (tool === 'refine' && (tween || !!fix.trim()))
+  const requests =
+    tool === 'side'
+      ? shines.trim()
+        ? 2
+        : 1
+      : tool === 'directions'
+        ? mirror
+          ? 4
+          : 5
+        : tool === 'styles'
+          ? lines(styles).length
+          : tool === 'paint'
+            ? hands
+              ? 3
+              : 2
+            : tool === 'refine'
+              ? Number(tween) + Number(!!fix.trim())
+              : 1
+  const required =
+    ['paint', 'walk', 'world', 'edit', 'matte', 'side', 'effects'].includes(tool) ||
+    (tool === 'props' && !codex)
+  const canUpload = required || (codex && tool !== 'refine')
+  const playback = tool === 'effects' || kind === 'animation' || tool === 'turn'
+  const recent = ctx.jobs.filter((j) => j.tool === tool).slice(0, 4)
+  useEffect(() => {
+    request<Catalog>('models')
+      .then((c) => connect(c.models.some((m) => m.id === 'codex-image_gen' && m.enabled)))
+      .catch((e) => warn(e.message))
+  }, [])
+  async function upload(file: File | Asset) {
+    try {
+      const data = file instanceof File ? await dataURL(file) : await source(file)
+      if (!/^data:image\/(png|jpeg|webp);base64,/.test(data)) throw Error('请使用 PNG、JPG 或 WebP 图片')
+      setURL(data)
+      change([])
+      mark([])
+      retouch(false)
+      warn('')
+      pick(false)
+    } catch (e) {
+      warn((e as Error).message)
+    }
+  }
+  async function submit() {
+    lock(true)
+    warn('')
+    try {
+      const settings = {
+        directions: { color, mirror },
+        turn: { color, form, angles },
+        props: { rows, cols, labels: lines(labels), colors },
+        effects: { rows, cols, ramp, unpremultiply },
+        matte: { pixels, key, height, colors },
+        paint: {
+          poses: lines(keys),
+          loop,
+          key,
+          height,
+          colors,
+          hand: hands ? box : undefined,
+          grip: hands ? grip : undefined,
+        },
+        refine: { tween, fix, frame },
+        styles: { view, styles: lines(styles) },
+        world: { terrain },
+        side: { foreground, shines, key },
+        walk: {},
+        edit: { dots },
+      }
+      const recipe = { tool, codex, ...settings[tool], source: needsPrior ? previous?.id : '' }
+      await request('generate', {
+        items: [
+          {
+            mode: 'atelier',
+            recipe,
+            kind,
+            size: '1536x1024',
+            name: name.trim() || title,
+            view: title,
+            prompt: prompt.trim(),
+            fps,
+            revisionOf: draft?.revisionOf,
+          },
+        ],
+        reference: canUpload ? url : '',
+      })
+      await ctx.refresh()
+      ctx.notify(title + '已加入任务队列')
+    } catch (e) {
+      warn((e as Error).message)
+    } finally {
+      lock(false)
+    }
+  }
+  return (
+    <div className="split forge-order">
+      <div className="panel stack">
+        <div>
+          <h2>
+            {title}
+            {draft?.revisionOf ? ' · 新版本' : ''}
+          </h2>
+          <p>{hint}</p>
+        </div>
+        <label>
+          素材名称
+          <input placeholder={title} maxLength={48} value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        {optional && (
+          <div className="row wrap">
+            <button className={'btn ' + (!ai ? 'selected' : '')} onClick={() => paint(false)}>
+              {tool === 'props' ? '拆分已有套图' : '本地模板'}
+            </button>
+            <button className={'btn ' + (ai ? 'selected' : '')} onClick={() => paint(true)}>
+              Codex 绘制
+            </button>
+          </div>
+        )}
+        {needsPrior && (
+          <label>
+            {tool === 'world' ? '八方向角色' : '精绘动作'}
+            <select
+              disabled={!choices.length}
+              value={previous?.id || ''}
+              onChange={(e) => usePrior(e.target.value)}
+            >
+              {!choices.length && (
+                <option>本项目尚无成品，请先生成{tool === 'world' ? '八方向角色' : '精绘动作'}</option>
+              )}
+              {choices.map((j) => (
+                <option key={j.id} value={j.id}>
+                  {j.name} · {clock(j.created)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {canUpload && (
+          <div className="stack compact">
+            <div className="row between">
+              <strong>{tool === 'world' ? '地图底图' : required ? '源图片' : '参考图（可选）'}</strong>
+              <button className="link" onClick={() => pick(true)}>
+                从素材库选择
+              </button>
+            </div>
+            <Upload
+              label={url ? '更换图片' : '点击上传或拖放图片'}
+              pick={(files) => upload(files[0])}
+              preview={url}
+            />
+            {url && (
+              <button
+                className="link"
+                onClick={() => {
+                  setURL('')
+                  change([])
+                  retouch(false)
+                  mark([])
+                }}
+              >
+                清除图片
+              </button>
+            )}
+          </div>
+        )}
+        {tool === 'edit' && url && <Pixels key={url} url={url} dots={dots} change={change} />}
+        {tool === 'world' && url && <Terrain url={url} grid={terrain} change={draw} />}
+        {tool === 'side' && (
+          <>
+            <label>
+              突出墙面的部件
+              <input
+                value={foreground}
+                onChange={(e) => describe(e.target.value)}
+                placeholder="例如，店铺招牌和窗台"
+              />
+            </label>
+            <label>
+              自发光区域（留空只生成深度图）
+              <input
+                value={shines}
+                onChange={(e) => emit(e.target.value)}
+                placeholder="例如，窗内的灯和街边灯笼"
+              />
+            </label>
+          </>
+        )}
+        {codex && tool !== 'refine' && tool !== 'side' && (
+          <label>
+            {tool === 'paint' ? '动作描述' : tool === 'styles' ? '场景描述' : '绘制要求'}
+            <textarea
+              maxLength={1200}
+              placeholder={
+                tool === 'styles'
+                  ? '海风穿过海岸旁的旧集市，石板路上停着木制货车和成堆的草筐。'
+                  : '描述外观、材质和细节，保留模板轮廓'
+              }
+              value={prompt}
+              onChange={(e) => write(e.target.value)}
+            />
+          </label>
+        )}
+        {['directions', 'turn'].includes(tool) && (
+          <div className="row wrap">
+            <label>
+              模板主色
+              <input type="color" value={color} onChange={(e) => tint(e.target.value)} />
+            </label>
+            {tool === 'turn' ? (
+              <>
+                <label className="grow">
+                  造型
+                  <select value={form} onChange={(e) => shape(e.target.value)}>
+                    <option value="chest">宝箱</option>
+                    <option value="bottle">药水</option>
+                    <option value="tower">高塔</option>
+                  </select>
+                </label>
+                <label>
+                  旋转角度数
+                  <select value={angles} onChange={(e) => spin(+e.target.value)}>
+                    {[8, 16, 32].map((x) => (
+                      <option key={x}>{x}</option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            ) : (
+              <label className="row">
+                <input type="checkbox" checked={mirror} onChange={(e) => reflect(e.target.checked)} />
+                绘制五向，镜像补齐其余三向
+              </label>
+            )}
+          </div>
+        )}
+        {tool === 'paint' && (
+          <>
+            <label>
+              六个关键姿势，每行一个
+              <textarea rows={6} value={keys} onChange={(e) => setKeys(e.target.value)} />
+            </label>
+            <label className="row">
+              <input type="checkbox" checked={loop} onChange={(e) => cycle(e.target.checked)} />
+              循环动作
+            </label>
+            {url && (
+              <label className="row">
+                <input type="checkbox" checked={hands} onChange={(e) => retouch(e.target.checked)} />
+                放大修复手部
+              </label>
+            )}
+            {hands && url && (
+              <>
+                <small>
+                  在图上拖动框选一只手，尽量避开衣袖和武器。如未定位到手部，保留原动作并标记质检提示。
+                </small>
+                <HandArea url={url} box={box} update={mark} />
+                <label>
+                  手部姿势
+                  <input
+                    maxLength={150}
+                    value={grip}
+                    onChange={(e) => grasp(e.target.value)}
+                    placeholder="例如，右手紧握木杖，拇指在外"
+                  />
+                </label>
+              </>
+            )}
+          </>
+        )}
+        {tool === 'refine' && (
+          <>
+            <label className="row">
+              <input type="checkbox" checked={tween} onChange={(e) => between(e.target.checked)} />
+              相邻关键帧之间各补一帧
+            </label>
+            <label>
+              修复帧号
+              <select value={frame} onChange={(e) => select(+e.target.value)}>
+                {[1, 2, 3, 4, 5, 6].map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              局部修复说明
+              <textarea
+                placeholder="例如，修复右手与剑柄的连接。留空则不修复。"
+                value={fix}
+                onChange={(e) => mend(e.target.value)}
+              />
+            </label>
+          </>
+        )}
+        {['props', 'effects'].includes(tool) && (
+          <>
+            <div className="row">
+              <label className="grow">
+                行数
+                <input
+                  type="number"
+                  min="1"
+                  max="6"
+                  value={rows}
+                  onChange={(e) => setRows(+e.target.value)}
+                />
+              </label>
+              <label className="grow">
+                列数
+                <input
+                  type="number"
+                  min="1"
+                  max="6"
+                  value={cols}
+                  onChange={(e) => setCols(+e.target.value)}
+                />
+              </label>
+            </div>
+            {tool === 'effects' ? (
+              <>
+                <label className="row">
+                  <input
+                    type="checkbox"
+                    checked={unpremultiply}
+                    onChange={(e) => correct(e.target.checked)}
+                  />
+                  还原预乘透明度（仅用于发暗的预乘图集）
+                </label>
+                <label>
+                  目标色板（可选，2 至 16 色，用英文逗号分隔）
+                  <input
+                    value={ramp}
+                    placeholder="#3f1840,#ce3045,#ffbd35,#fff7b2"
+                    onChange={(e) => setRamp(e.target.value)}
+                  />
+                </label>
+              </>
+            ) : (
+              <label>
+                道具名称（可选，每行一个，共 {rows * cols} 个）
+                <textarea
+                  value={labels}
+                  onChange={(e) => list(e.target.value)}
+                  placeholder="从左到右，从上到下填写"
+                />
+              </label>
+            )}
+          </>
+        )}
+        {tool === 'styles' && (
+          <>
+            <label>
+              构图
+              <select value={view} onChange={(e) => face(e.target.value)}>
+                <option value="above">俯视地图</option>
+                <option value="side">横版场景</option>
+                <option value="stage">舞台</option>
+              </select>
+            </label>
+            <label>
+              风格说明，每行一种，共 3 至 6 种
+              <textarea rows={7} value={styles} onChange={(e) => compare(e.target.value)} />
+            </label>
+          </>
+        )}
+        {tool === 'matte' && (
+          <label className="row">
+            <input type="checkbox" checked={pixels} onChange={(e) => pixelate(e.target.checked)} />
+            同时生成像素角色
+          </label>
+        )}
+        {['matte', 'paint', 'side'].includes(tool) && (
+          <div className="row">
+            <label className="grow">
+              背景色
+              <select value={key} onChange={(e) => bg(e.target.value)}>
+                <option value="auto">透明或品红底</option>
+                <option value="green">绿色</option>
+                <option value="blue">蓝色</option>
+              </select>
+            </label>
+            {pixels && tool !== 'side' && (
+              <label className="grow">
+                角色高度（px）
+                <input
+                  type="number"
+                  min="24"
+                  max="128"
+                  value={height}
+                  onChange={(e) => resize(+e.target.value)}
+                />
+              </label>
+            )}
+          </div>
+        )}
+        {pixels && ['paint', 'props', 'matte'].includes(tool) && (
+          <label>
+            色板上限 · {colors} 色
+            <input
+              type="range"
+              min="8"
+              max="96"
+              step="4"
+              value={colors}
+              onChange={(e) => limit(+e.target.value)}
+            />
+          </label>
+        )}
+        {playback && (
+          <label>
+            预览帧率 · {fps} FPS
+            <input type="range" min="4" max="24" value={fps} onChange={(e) => speed(+e.target.value)} />
+          </label>
+        )}
+        <small>
+          {codex
+            ? '本次最多调用 Codex ' + requests + ' 次，失败时不会切换至付费模型。'
+            : '在本机处理，不调用生成模型。'}
+          {codex && !connected ? '请先在服务端登录 Codex。' : ''}
+        </small>
+        {error && (
+          <small role="alert" className="error">
+            {error}
+          </small>
+        )}
+        <button
+          className="btn primary"
+          onClick={submit}
+          disabled={
+            busy ||
+            ctx.role === 'viewer' ||
+            (codex && !connected) ||
+            (required && !url) ||
+            (needsPrior && !previous) ||
+            (tool === 'edit' && !dots.length) ||
+            (hands && (!grip.trim() || !box.length))
+          }
+        >
+          {ctx.role === 'viewer'
+            ? '仅可查看'
+            : busy
+              ? '提交中…'
+              : codex
+                ? '用 Codex 生成'
+                : tool === 'refine'
+                  ? '检查动作质量'
+                  : '开始制作'}
+        </button>
+      </div>
+      <div className="stack">
+        {['directions', 'turn'].includes(tool) && (
+          <div className="panel stack compact">
+            <h3>模板示例</h3>
+            <div className="forge-sample">
+              <img alt={title + '模板'} src={'/art/forge/' + (tool === 'turn' ? form : 'scout') + '.webp'} />
+            </div>
+            <small>示例使用默认配色。完成后在下方查看本次成品。</small>
+          </div>
+        )}
+        <section className="panel stack">
+          <div className="row between">
+            <h3>最近制作</h3>
+            <button className="link" onClick={() => ctx.go('library')}>
+              打开素材库
+            </button>
+          </div>
+          {!recent.length && <p>此工具还没有制作记录。任务进度、预览和下载会显示在这里。</p>}
+          {recent.map((j) => {
+            const a = ctx.assets.find((a) => a.id === j.asset)
+            return (
+              <article key={j.id} className="stack compact">
+                <div className="row">
+                  {a && (
+                    <button className="forge-result checked" onClick={() => ctx.inspect(a)}>
+                      <img src={file(a, true)} alt={a.name} />
+                    </button>
+                  )}
+                  <div className="grow">
+                    <strong>{j.name}</strong>
+                    <small>
+                      {clock(j.created)} ·{' '}
+                      {j.stage ||
+                        (
+                          {
+                            queued: '排队中',
+                            done: '已完成',
+                            cancelled: '已取消',
+                            failed: '失败',
+                            running: '处理中',
+                          } as Record<string, string>
+                        )[j.status]}
+                    </small>
+                  </div>
+                  {a && (
+                    <button className="link" onClick={() => ctx.inspect(a)}>
+                      查看成品
+                    </button>
+                  )}
+                </div>
+                {j.status === 'done' && a && (tool === 'paint' || tool === 'directions') && (
+                  <button
+                    className="link"
+                    onClick={() =>
+                      ctx.launch('atelier', { mode: tool === 'paint' ? 'refine' : 'world', reference: j.id })
+                    }
+                  >
+                    {tool === 'paint' ? '去补帧与修复' : '放入地图试玩'}
+                  </button>
+                )}
+                {j.error && <small className="error">{j.error}</small>}
+                {j.packaged ? <Bundle job={j} ctx={ctx} /> : null}
+              </article>
+            )
+          })}
+        </section>
+      </div>
+      {picker && (
+        <Dialog title="选择素材" wide close={() => pick(false)}>
+          <Gallery ctx={ctx} items={ctx.assets} pick={upload} />
+        </Dialog>
+      )}
+    </div>
+  )
+}

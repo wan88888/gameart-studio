@@ -115,6 +115,7 @@ export const basic = [
 export const batch = { id: 'batch', label: '批量生成', icon: Layers }
 export const models = { id: 'models', label: '模型管理', icon: Cpu }
 export const productionPages = [
+  { id: 'atelier', label: '精灵工坊', icon: WandSparkles },
   { id: 'templates', label: '模板与档案', icon: Palette },
   { id: 'flows', label: '工作流编辑器', icon: Workflow },
   { id: 'spreadsheet', label: '表格生成', icon: FileSpreadsheet },
@@ -148,6 +149,7 @@ export type Asset = Grid & {
   created: number
 }
 export type Job = {
+  tool: string
   model: string | null
   paid: boolean
   qc: '' | 'clear' | 'warn' | 'fail'

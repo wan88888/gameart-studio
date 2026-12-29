@@ -96,7 +96,9 @@ export function PlayMix({ ctx }: { ctx: Context }) {
                 "$HOME/.codex/venvs/agent-sprite-forge/bin/forge-python" studio/sync_playmix.py --url{' '}
                 {location.origin} --project {status.project} --output ./assets --interval 30
               </code>
-              <small>每 30 秒校验一次，按差异下载 PNG 并更新 index.json。停止客户端即停止同步。</small>
+              <small>
+                每 30 秒校验一次，按差异下载 PNG 和八方向动画文件并更新 index.json。停止客户端即停止同步。
+              </small>
             </section>
             <section className="panel stack">
               <h2>事件回调 · {status.callback ? '已配置' : '仅记录'}</h2>

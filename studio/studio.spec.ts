@@ -89,6 +89,7 @@ test('窄屏无横向溢出', async ({ page }) => {
     'spreadsheet',
     'review',
     'stage',
+    'atelier',
     'playmix',
   ]) {
     await page.goto('/#' + route)
@@ -259,13 +260,11 @@ test('保存项目色板与提示词，复用到创作表单', async ({ page }) 
 test('表格预检、导出工作流和图层保存', async ({ page, request }) => {
   await page.goto('/#spreadsheet')
   const template = await request.get('/api/batch-template')
-  await page
-    .locator('input[type=file]')
-    .setInputFiles({
-      name: '任务.xlsx',
-      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      buffer: await template.body(),
-    })
+  await page.locator('input[type=file]').setInputFiles({
+    name: '任务.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: await template.body(),
+  })
   await expect(page.getByRole('button', { name: '提交 5 个任务' })).toBeVisible()
   await page.locator('nav').getByText('工作流编辑器').click()
   await page.getByLabel('名称', { exact: true }).fill('逐帧导出')
@@ -311,4 +310,58 @@ test('审核分配、批注与项目专用凭据', async ({ page }) => {
   page.once('dialog', (d) => d.accept())
   await page.getByText('撤销凭据').click()
   await expect(page.getByText('启用同步凭据')).toBeVisible()
+})
+
+test('精灵工坊 · 本地旋转、交互预览、像素修补与窄屏', async ({ page }) => {
+  await page.goto('/#atelier')
+  await page.getByRole('button', { name: '旋转道具', exact: true }).click()
+  await page.getByLabel('造型').selectOption('bottle')
+  await page.getByLabel('旋转角度数').selectOption('8')
+  await page.getByRole('button', { name: '开始制作' }).click()
+  const article = page.locator('.forge-order article').first()
+  await expect(article).toContainText('已完成', { timeout: 20000 })
+  const [preview] = await Promise.all([
+    page.context().waitForEvent('page'),
+    article.getByText('旋转与破碎').click(),
+  ])
+  await preview.waitForLoadState()
+  await expect(preview.locator('canvas').first()).toBeVisible()
+  await preview.close()
+  await page.getByRole('button', { name: '像素修补' }).click()
+  await page.locator('main input[type=file]').setInputFiles('studio/public/art/forge/chest.webp')
+  const canvas = page.getByLabel('像素画布')
+  await expect(canvas).toBeVisible()
+  await canvas.click({ position: { x: 50, y: 50 } })
+  await expect(page.getByText('1 / 1024')).toBeVisible()
+  await page.getByRole('button', { name: '开始制作' }).click()
+  await expect(article).toContainText('已完成', { timeout: 10000 })
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth)).toBe(true)
+})
+
+test('精灵工坊 · 八方向动画直接带入地图试玩', async ({ page }) => {
+  test.setTimeout(60000)
+  await page.goto('/#atelier')
+  await expect(page.locator('.forge-tools button')).toHaveCount(12)
+  await page.getByRole('button', { name: '开始制作' }).click()
+  const article = page.locator('.forge-order article').first()
+  await expect(article).toContainText('已完成', { timeout: 25000 })
+  await article.getByText('放入地图试玩').click()
+  await expect(page.getByLabel('八方向角色')).not.toHaveValue('')
+  await page.locator('main input[type=file]').setInputFiles('studio/public/art/scene.webp')
+  await page.locator('.trial-grid button').nth(5).click()
+  await page.getByRole('button', { name: '开始制作' }).click()
+  await expect(article).toContainText('已完成', { timeout: 25000 })
+  const [preview] = await Promise.all([
+    page.context().waitForEvent('page'),
+    article.getByText('试玩地图').click(),
+  ])
+  await preview.waitForLoadState()
+  await expect(preview.locator('canvas').first()).toBeVisible()
+  await expect(preview.locator('#loading')).toHaveCount(0, { timeout: 10000 })
+  const start = await preview.evaluate<number>('World.hero.x')
+  await preview.keyboard.down('ArrowRight')
+  await expect.poll(() => preview.evaluate<number>('World.hero.x')).toBeGreaterThan(start)
+  await preview.keyboard.up('ArrowRight')
+  await preview.close()
 })

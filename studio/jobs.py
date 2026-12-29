@@ -8,9 +8,9 @@ import uuid
 import zipfile
 
 import assembly
+import atelier
 import forge
 import media
-import motion
 import production
 import providers
 import storage
@@ -19,6 +19,8 @@ import world
 from database import assets, jobs
 from database import preferences as settings
 from sqlalchemy import select
+
+import motion
 
 LOCAL = {"map", "video", "fx"}
 MODES = {"scene": ("ai", "map"), "animation": ("ai", "video", "i2v"), "effect": ("sequence", "fx", "ai")}
@@ -58,10 +60,23 @@ def normalize(item, config):
     kind = spec["kind"]
     if kind not in media.KINDS or spec["size"] not in media.SIZES:
         raise ValueError("生成类型或尺寸无效")
-    for k in ("imageModel", "videoModel"):
-        spec[k] = item.get(k, config[k])
-    forge.check_models(spec["imageModel"], spec["videoModel"])
     mode = item.get("mode", config["effects"] if kind == "effect" else "ai")
+    if mode == "atelier":
+        return atelier.normalize(spec, item)
+    forge.check_models(item.get("imageModel", forge.IMAGE_MODEL), item.get("videoModel", forge.MOTION_MODE))
+    # An obsolete default for an unused route must not block a local or unrelated job.
+    video = (
+        item.get("videoModel", config["videoModel"])
+        if kind == "animation" and mode != "video"
+        else forge.MOTION_MODE
+    )
+    spec["videoModel"] = video
+    spec["imageModel"] = (
+        item.get("imageModel", config["imageModel"])
+        if mode not in LOCAL and video == forge.MOTION_MODE
+        else forge.IMAGE_MODEL
+    )
+    forge.check_models(spec["imageModel"], spec["videoModel"])
     if mode not in MODES.get(kind, ("ai",)):
         raise ValueError("生成方式与素材类型不匹配")
     if kind == "animation" and mode != "video":
@@ -110,7 +125,7 @@ def enqueue(conn, data, root, logged_in, project="default", actor=None):
     items = data["items"]
     if not isinstance(items, list) or not 1 <= len(items) <= 100:
         raise ValueError("一次可提交 1 至 100 个任务")
-    config = preferences(conn)
+    config = {**PREFERENCES, **preferences(conn)}
     specs = []
     for item in items:
         resolved, frozen = production.resolve(conn, project, item)
@@ -158,6 +173,8 @@ def enqueue(conn, data, root, logged_in, project="default", actor=None):
         kind, mode = spec["kind"], spec["mode"]
         if mode == "video" and (len(items) != 1 or not video):
             raise ValueError("请单独上传一段动作视频")
+        if mode == "atelier":
+            atelier.validate_input(conn, project, spec, reference)
         if mode == "map" and not reference:
             raise ValueError("请上传地图底图")
         frozen = spec.get("production", {})
@@ -194,7 +211,13 @@ def enqueue(conn, data, root, logged_in, project="default", actor=None):
         if is_motion and not (reference or linked or identity):
             raise ValueError("请上传角色图或在同批次生成角色")
         providers.check_references(spec, bool(reference or identity))
-        if not spec["prompt"] and reference is None and mode not in LOCAL and not linked:
+        if (
+            not spec["prompt"]
+            and reference is None
+            and mode not in LOCAL
+            and mode != "atelier"
+            and not linked
+        ):
             raise ValueError("请输入描述或选择参考图")
         name = spec["name"][:48] or spec["prompt"][:16] or media.KINDS[kind]
         spec["hasReference"] = bool((reference or identity) and mode not in ("video", "fx") and not linked)
@@ -284,7 +307,9 @@ def produce(root, job, spec, stage, logged_in, master=None):
 
 def _build(root, job, spec, stage, folder, out, deliver):
     mode, kind = spec["mode"], spec["kind"]
-    if mode == "fx":
+    if mode == "atelier":
+        result = atelier.build(root, job["project"], spec, out, deliver, stage)
+    elif mode == "fx":
         stage("烘焙粒子与运行时")
         frames = motion.fx(spec, deliver)
     elif mode == "i2v":
@@ -307,15 +332,17 @@ def _build(root, job, spec, stage, folder, out, deliver):
         result = media.generate(spec, out)
         if kind == "animation" or mode == "sequence":
             frames = list(media.slices(*result))
-    if kind == "scene":
+    if mode != "atelier" and kind == "scene":
         stage("地形、碰撞与导航校验" if spec.get("cells") else "处理场景")
         result = world.build(result[0], spec, deliver)
-    if kind == "animation" or mode in ("fx", "sequence"):
+    if mode != "atelier" and (kind == "animation" or mode in ("fx", "sequence")):
         stage("整理帧、校验与导出")
         result = motion.package(frames, spec, deliver)
     stage("保存资源包")
     image, cols, rows, count = result
     source = {"map": "existing", "fx": "code", "video": "video"}.get(mode, "codex-cli")
+    if mode == "atelier" and not providers.active(spec):
+        source = "forge"
     if providers.paid(spec):
         source = "api:" + providers.paid(spec).split("/", 1)[0]
     image.save(deliver / "asset.png")
@@ -338,6 +365,8 @@ def _build(root, job, spec, stage, folder, out, deliver):
         "fps": spec["fps"],
         "prompt": (out / "prompt.txt").read_text(encoding="utf8")
         if (out / "prompt.txt").exists()
+        else spec["prompt"] or job["name"]
+        if mode == "atelier"
         else media.brief(spec),
         "review": "needs-visual-review",
     }

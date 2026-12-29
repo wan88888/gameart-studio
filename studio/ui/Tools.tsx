@@ -43,6 +43,7 @@ export function Tools({ ctx, page }: { ctx: Context; page: string }) {
   const [tolerance, setTolerance] = useState(32)
   const [cutout, setCutout] = useState(true)
   const [trim, setTrim] = useState(true)
+  const [unpremultiply, correctAlpha] = useState(false)
   const [pixel, setPixel] = useState(true)
   const [busy, setBusy] = useState(false)
   const [frame, setFrame] = useState(0)
@@ -135,7 +136,7 @@ export function Tools({ ctx, page }: { ctx: Context; page: string }) {
         'tool',
         merge
           ? { op: 'merge', sources: parts, cols }
-          : { op: 'process', source: original, scale, trim, cutout, pixel, tolerance },
+          : { op: 'process', source: original, scale, trim, cutout, pixel, tolerance, unpremultiply },
       )
       if (process && origin && !trim) {
         next.cols = origin.cols
@@ -273,6 +274,22 @@ export function Tools({ ctx, page }: { ctx: Context; page: string }) {
                   />
                 </label>
               </div>
+              <label className="row">
+                <input
+                  type="checkbox"
+                  checked={unpremultiply}
+                  onChange={(e) => {
+                    correctAlpha(e.target.checked)
+                    setDirty(true)
+                  }}
+                />
+                修复预乘透明度（PixelFX）
+              </label>
+              {unpremultiply && (
+                <small>
+                  仅用于颜色已乘透明度的特效，普通 PNG 请保持关闭。保留半透明发光时请关闭自动抠图。
+                </small>
+              )}
               <small>
                 自动抠图按四角颜色移除相连背景，适合纯色底图。关闭抠图时，去白边仅处理白色与透明区域。
               </small>

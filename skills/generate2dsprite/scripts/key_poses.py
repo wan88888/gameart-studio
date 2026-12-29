@@ -358,6 +358,9 @@ def measured_palette(pixels: np.ndarray, count: int, seed: int = 3) -> np.ndarra
     centres = lab[random.choice(len(lab), 1, p=weight / weight.sum())]
     gap = ((lab - centres[0]) ** 2).sum(-1)
     for _ in range(count - 1):
+        if not gap.any():  # a flat-colour sprite has fewer distinct colours than requested
+            count = len(centres)
+            break
         centres = np.vstack([centres, lab[random.choice(len(lab), p=gap * weight / (gap * weight).sum())]])
         gap = np.minimum(gap, ((lab - centres[-1]) ** 2).sum(-1))
     from scipy.spatial import cKDTree

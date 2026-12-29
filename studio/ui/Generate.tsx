@@ -70,10 +70,10 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
       .then((v) => {
         if (live) {
           setCatalog(v)
-          chooseImage(v.defaults.imageModel)
-          chooseVideo(v.defaults.videoModel)
-          setFps(v.defaults.fps)
-          setFxMode((page === 'effect' && draft?.mode) || v.defaults.effects)
+          chooseImage(v.defaults.imageModel || 'codex-image_gen')
+          chooseVideo(v.defaults.videoModel || 'sprite')
+          setFps(v.defaults.fps || 10)
+          setFxMode((page === 'effect' && draft?.mode) || v.defaults.effects || 'sequence')
         }
       })
       .catch(() => ctx.notify('无法读取模型设置，请检查工作台服务'))
@@ -186,8 +186,11 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
         action,
         name: title + suffix,
         prompt: batch ? prompt + ' ' + (details[kind] || '') : prompt,
-        imageModel,
-        videoModel,
+        imageModel:
+          ['map', 'video', 'fx'].includes(mode) || (kind === 'animation' && videoModel !== 'sprite')
+            ? undefined
+            : imageModel,
+        videoModel: kind === 'animation' && mode !== 'video' ? videoModel : undefined,
         fps,
         color,
         intensity,
@@ -236,6 +239,23 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
         {batch && (
           <button className="btn" onClick={() => ctx.go('spreadsheet')}>
             导入 Excel
+          </button>
+        )}
+        {['animation', 'scene', 'item', 'character'].includes(page) && (
+          <button
+            className="btn"
+            onClick={() =>
+              ctx.launch('atelier', {
+                mode: (
+                  { animation: 'paint', scene: 'world', item: 'turn', character: 'directions' } as Record<
+                    string,
+                    string
+                  >
+                )[page],
+              })
+            }
+          >
+            精灵工坊
           </button>
         )}
         <button className="btn" onClick={() => ctx.go('models')}>
@@ -589,6 +609,7 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
                   .map((m) => (
                     <option key={m.id} disabled={!m.enabled} value={m.id}>
                       {m.provider} · {m.label}
+                      {m.notice && ' · ' + m.notice}
                       {m.id !== 'codex-image_gen' ? ' · 付费' : ''}
                     </option>
                   ))}
@@ -604,7 +625,8 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
                   .filter((m) => m.kind === 'video')
                   .map((m) => (
                     <option key={m.id} disabled={!m.enabled} value={m.id}>
-                      {m.provider} · {m.label} · 付费
+                      {m.provider} · {m.label}
+                      {m.notice && ' · ' + m.notice} · 付费
                     </option>
                   ))}
               </select>

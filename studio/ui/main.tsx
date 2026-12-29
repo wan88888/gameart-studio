@@ -1,6 +1,7 @@
 import type { Draft } from './catalog'
 import { Templates } from './Templates'
 import { Spreadsheet } from './Spreadsheet'
+import { Atelier } from './Atelier'
 import { Stage } from './Stage'
 import { ReviewDesk, AssetFeedback } from './ReviewDesk'
 import { PlayMix } from './PlayMix'
@@ -117,13 +118,17 @@ function Details({ ctx, a, close }: { ctx: Context; a: Asset; close: () => void 
               ? '示例素材'
               : a.source === 'codex-cli'
                 ? 'Codex · image_gen'
-                : a.source === 'code'
-                  ? '程序化绘制'
-                  : a.source.startsWith('api:')
-                    ? job?.model || a.source
-                    : a.source === 'video'
-                      ? '本地视频'
-                      : '本地素材'}
+                : a.source.startsWith('part:')
+                  ? '工坊 · 分件素材'
+                  : a.source === 'forge'
+                    ? 'Forge · 本地工坊'
+                    : a.source === 'code'
+                      ? '程序化绘制'
+                      : a.source.startsWith('api:')
+                        ? job?.model || a.source
+                        : a.source === 'video'
+                          ? '本地视频'
+                          : '本地素材'}
             {a.count > 1 ? ' · ' + a.count + ' 帧' : ''}
           </small>
           {job?.mode === 'i2v' && (
@@ -518,6 +523,8 @@ function App({ user }: { user: Actor }) {
             <Templates ctx={ctx} flow={page === 'flows'} />
           ) : page === 'spreadsheet' ? (
             <Spreadsheet ctx={ctx} />
+          ) : page === 'atelier' ? (
+            <Atelier key={draft?.reference || draft?.revisionOf || draft?.mode} ctx={ctx} />
           ) : page === 'stage' ? (
             <Stage ctx={ctx} />
           ) : page === 'review' ? (

@@ -1,0 +1,32 @@
+{
+  "name": "tower",
+  "size": [26, 26, 36],
+  "look": "a stone wizard tower with a warm window",
+  "views": ["front", "right", "top"],
+  "pieces": 8,
+  "glow": ["light"],
+  "parts": [
+    {
+      "name": "roof",
+      "color": "#3387bb",
+      "turned": [
+        [0, 12],
+        [2, 11],
+        [13, 2]
+      ],
+      "at": [13, 13, 20]
+    },
+    {
+      "name": "stone",
+      "color": "#897a8c",
+      "turned": [
+        [0, 10],
+        [3, 10],
+        [4, 8],
+        [20, 8]
+      ],
+      "at": [13, 13, 0]
+    },
+    { "name": "light", "color": "#ffcb62", "box": [11, 3, 12, 15, 7, 17], "mark": true }
+  ]
+}

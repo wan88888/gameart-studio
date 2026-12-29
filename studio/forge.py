@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -13,6 +14,25 @@ IMAGE_MODEL = "codex-image_gen"
 MOTION_MODE = "sprite"
 MAP = "generate2dmap"
 VIDEO = "video2dsprite"
+
+sys.path.insert(0, str(SKILLS / "generate2dmedia/scripts"))
+import media_providers as native_models
+
+
+def model_policy(provider, model, record):
+    problem, warning = native_models.retirement(provider, model)
+    supported = record["kind"] == "image" or record.get("video", {}).get("i2v", False)
+    if problem or warning:
+        row = next(
+            r
+            for r in native_models.capabilities()["retired"]
+            if (r["provider"], r["model"]) == (provider, model)
+        )
+        note = "已停用" if problem else row["shutdown"] + " 停用"
+        if row.get("use"):
+            note += "，建议 " + row["use"]
+        return supported and not problem, note
+    return supported, "" if supported else "不支持图生视频"
 
 
 def write(path, data):
@@ -40,7 +60,7 @@ def run(skill, name, *args, timeout=150):
         )
     except subprocess.TimeoutExpired as exc:
         raise ValueError(f"{name} 处理超时") from exc
-    qc = name == "sheet_qc" and result.returncode == 4
+    qc = name in ("sheet_qc", "snap_prop_sheet", "top_down") and result.returncode == 4
     record(
         skill,
         name + ".py",
@@ -56,7 +76,7 @@ def run(skill, name, *args, timeout=150):
 def model_catalog(connected, providers=None):
     """Only administrator-configured providers can be selected."""
     providers = providers or {}
-    registry = load(SKILLS / "generate2dmedia/references/capabilities.json")
+    registry = native_models.capabilities()
     models = [
         {
             "id": IMAGE_MODEL,
@@ -67,13 +87,13 @@ def model_catalog(connected, providers=None):
             "reason": "已通过 ChatGPT 登录" if connected else "需登录 ChatGPT",
         }
     ]
-    retired = {(item["provider"], item["model"]) for item in registry.get("retired", [])}
     for provider, entry in registry["providers"].items():
         for key, record in entry["models"].items():
-            if (provider, key) in retired or record["kind"] not in ("image", "video"):
+            if record["kind"] not in ("image", "video"):
                 continue
             info = providers.get(provider, {})
-            enabled = info.get("enabled", False)
+            supported, note = model_policy(provider, key, record)
+            enabled = supported and info.get("enabled", False)
             models.append(
                 {
                     "id": provider + "/" + key,
@@ -82,8 +102,11 @@ def model_catalog(connected, providers=None):
                     "label": key,
                     "enabled": enabled,
                     "providerId": provider,
+                    "notice": note,
                     "editOnly": record["kind"] == "image" and not record["image"]["generate"],
-                    "reason": (
+                    "reason": "不可用"
+                    if not supported
+                    else (
                         "付费 · 仅参考图编辑"
                         if record["kind"] == "image" and not record["image"]["generate"]
                         else "付费 · 已配置，未验证在线权限"
