@@ -1,3 +1,5 @@
+import { ParticlePreview } from './LiveView'
+import { Activity, TaskActions } from './Activity'
 import { useDrafts, type Form } from './Drafts'
 import { WorkshopLinks } from './Atelier'
 import { Preflight, useUpload, useDimensions, mapIssue, friendly } from './Preflight'
@@ -123,7 +125,14 @@ export function Generate({ ctx, page, form }: { ctx: Context; page: string; form
   const map = has('scene') && ['俯视地图', '等距场景'].includes(mapView)
   const localMap = page === 'scene' && sceneMode === 'map' && (map || view === '无缝地形')
   const local = clip || localMap || particle
-  const preset = ctx.presets.find((p) => p.id === options.style && !local)
+  const frozen = draft?.replay ? draft.snapshots || [] : []
+  const presets = frozen.length
+    ? [
+        ...frozen.map((p) => ({ ...p, name: p.name + ' · 原任务 v' + p.version })),
+        ...ctx.presets.filter((p) => !frozen.some((item) => item.id === p.id)),
+      ]
+    : ctx.presets
+  const preset = presets.find((p) => p.id === options.style && !local)
   const mapSize = preset?.size || (batch ? '1536x1024' : size)
   const terrain = layoutSize === mapSize && cells ? cells : defaultGrid(mapSize)
   const adjustable =
@@ -161,7 +170,7 @@ export function Generate({ ctx, page, form }: { ctx: Context; page: string; form
     ([k, id]) =>
       id &&
       (k === 'flow' || (!local && (k !== 'profile' || has('character') || has('animation')))) &&
-      !ctx.presets.some((p) => p.id === id),
+      !presets.some((p) => p.id === id),
   )
   function check(): string {
     if (ctx.role === 'viewer') return '当前账号仅可查看，请联系项目管理员开通编辑权限。'
@@ -258,6 +267,7 @@ export function Generate({ ctx, page, form }: { ctx: Context; page: string; form
         promptId: local || mode === 'fx' ? undefined : options.prompt,
         flowId: options.flow,
         revisionOf: draft?.revisionOf,
+        replay: draft?.replay,
         mode,
         action,
         name: title + suffix,
@@ -292,6 +302,7 @@ export function Generate({ ctx, page, form }: { ctx: Context; page: string; form
     setBusy(true)
     try {
       const { ids } = await request<{ ids: string[] }>('generate', {
+        requestId: form.requestId,
         paidModels,
         items,
         reference: clip || particle ? '' : reference,
@@ -338,10 +349,25 @@ export function Generate({ ctx, page, form }: { ctx: Context; page: string; form
           {draft?.revisionOf && (
             <small className="paid-note">本次生成将保存为原素材的新版本，保留已审核的旧版。</small>
           )}
-          {draft?.feedback && <small>上次审核意见 · {draft.feedback}</small>}
+          {draft?.feedback && (
+            <div className="review-event">
+              <p>上次审核意见 · {draft.feedback}</p>
+              {!local && (
+                <button
+                  className="link"
+                  disabled={
+                    prompt.includes(draft.feedback) || prompt.length + draft.feedback.length + 1 > 1200
+                  }
+                  onClick={() => setPrompt([prompt, draft.feedback].filter(Boolean).join('\n'))}
+                >
+                  追加到描述
+                </button>
+              )}
+            </div>
+          )}
           {(pro || missingPreset || Object.values(options).some(Boolean)) && (
             <PresetFields
-              ctx={ctx}
+              ctx={{ ...ctx, presets }}
               value={options}
               change={pickOptions}
               character={!local && (has('character') || has('animation'))}
@@ -726,6 +752,7 @@ export function Generate({ ctx, page, form }: { ctx: Context; page: string; form
               {count > 1 ? ' · ' + count : ''}
             </button>
           </div>
+          {particle && <ParticlePreview view={view} prompt={prompt} color={color} intensity={intensity} />}
           {map && (
             <Board
               size={mapSize}
@@ -790,16 +817,18 @@ export function Queue({ ctx }: { ctx: Context }) {
   const { rows, resume } = useDrafts(ctx)
   const [filter, setFilter] = useState(ctx.draft?.filter || '')
   const [busy, setBusy] = useState(false)
+  const [query, search] = useState('')
   const jobs = ctx.jobs.filter(
     (j) =>
-      !filter || j.status === filter || (filter === 'active' && ['queued', 'running'].includes(j.status)),
+      (!filter || j.status === filter || (filter === 'active' && ['queued', 'running'].includes(j.status))) &&
+      [j.name, j.batch, j.model, j.brief, j.id].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
   )
   async function action(op: string, id: string) {
     const job = ctx.jobs.find((j) => j.id === id)
     const paidModels = op === 'retry' && job?.paid ? [job.model] : []
     if (
       paidModels.length &&
-      !window.confirm('重试会重新发起 1 次付费请求，可能重复扣费。确认使用 ' + job?.model + '？')
+      !window.confirm('重试将优先复用已保存的结果，可能重新发起 1 次付费请求。确认使用 ' + job?.model + '？')
     )
       return
     setBusy(true)
@@ -817,6 +846,7 @@ export function Queue({ ctx }: { ctx: Context }) {
     <>
       <div className="page-head">
         <h1>任务队列</h1>
+        <TaskActions ctx={ctx} jobs={jobs} />
         <button className="btn" onClick={() => ctx.go('batch')}>
           <Layers />
           批量生成
@@ -828,6 +858,16 @@ export function Queue({ ctx }: { ctx: Context }) {
             {status[s] || '全部'}
           </button>
         ))}
+      </div>
+      <div className="queue-search">
+        <input
+          type="search"
+          placeholder="搜索任务、描述、模型或批次"
+          aria-label="搜索任务"
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+        <small>{jobs.length} 项</small>
       </div>
       <section className="panel">
         {jobs.length === 0 ? (
@@ -849,6 +889,17 @@ export function Queue({ ctx }: { ctx: Context }) {
                   <strong>{j.name}</strong>
                   <small>
                     {kinds[j.kind]} · {clock(j.created)} {j.batch && ' · 同批 ' + j.batch.slice(0, 6)}{' '}
+                    {j.batch && (
+                      <button
+                        className="link"
+                        onClick={() => {
+                          search(j.batch)
+                          setFilter('')
+                        }}
+                      >
+                        查看同批
+                      </button>
+                    )}{' '}
                     {j.parent && ' · 关联角色'} {j.stage && j.stage !== 'blocked' && ' · ' + j.stage}
                   </small>
                   {j.model && (
@@ -869,6 +920,7 @@ export function Queue({ ctx }: { ctx: Context }) {
                       {j.verdict === 'accepted' ? '已确认' : j.verdict === 'revise' ? '需修改' : '待人工确认'}
                     </small>
                   )}
+                  <Activity ctx={ctx} job={j} />
                   {j.packaged ? <Bundle job={j} ctx={ctx} /> : null}
                   {j.error && <small className="error">{j.error}</small>}
                   {saved && ctx.role !== 'viewer' && (

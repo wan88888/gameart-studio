@@ -920,7 +920,7 @@ body:has(dialog[open]) {
 .dialog-body .gallery {
   grid-template-columns: repeat(auto-fill, minmax(178px, 1fr));
 }
-.details .checked {
+.details > .checked {
   height: 100%;
   min-height: 310px;
   border-radius: 12px;
@@ -1364,7 +1364,7 @@ body:has(dialog[open]) {
   .job span {
     margin-left: auto;
   }
-  .details .checked {
+  .details > .checked {
     min-height: 170px;
   }
   .details img {

@@ -3,6 +3,7 @@ import { Templates } from './Templates'
 import { Spreadsheet } from './Spreadsheet'
 import { Editor } from './Drafts'
 import { Home, remember } from './Home'
+import { useCompletion } from './Activity'
 import { NextSteps } from './NextSteps'
 import { Atelier } from './Atelier'
 import { Stage } from './Stage'
@@ -21,7 +22,6 @@ import {
   Layers,
   Menu,
   PanelLeft,
-  Plus,
   Search,
   X,
 } from 'lucide-react'
@@ -32,7 +32,6 @@ import {
   Upload,
   Creators,
   DownloadButton,
-  Gallery,
   pages,
   productionPages,
   basic,
@@ -40,7 +39,6 @@ import {
   tools,
   batch,
   models,
-  latest,
   kinds,
   file,
   clock,
@@ -53,46 +51,11 @@ import { Tools } from './Tools'
 import './style.css'
 import './production.css'
 import './creation.css'
+import './productionPlus.css'
+import { Library, AssetLinks, ExportPanel } from './Library'
 import { Gate, WorkspaceDialog, type Workspace, type Actor } from './Workspace'
 import { activeProject, api } from './core'
 
-function Library({ ctx, query, importFile }: { ctx: Context; query: string; importFile: () => void }) {
-  const [kind, setKind] = useState('')
-  const [star, setStar] = useState(false)
-  const items = latest(ctx.assets).filter(
-    (a) =>
-      (!kind || a.kind === kind) &&
-      (!star || a.star) &&
-      [a.name, kinds[a.kind], a.prompt].join(' ').toLowerCase().includes(query.toLowerCase().trim()),
-  )
-  return (
-    <>
-      <div className="page-head">
-        <h1>素材库</h1>
-        <div className="row">
-          <button className={'btn ' + (star ? 'selected' : '')} onClick={() => setStar(!star)}>
-            <Heart />
-            我的收藏
-          </button>
-          <button className="btn primary" disabled={ctx.role === 'viewer'} onClick={importFile}>
-            <Plus />
-            导入素材
-          </button>
-        </div>
-      </div>
-      <div className="chips">
-        {['', ...Object.keys(kinds)].map((v) => (
-          <button key={v} className={kind === v ? 'selected' : ''} onClick={() => setKind(v)}>
-            {kinds[v] || '全部'}
-          </button>
-        ))}
-      </div>
-      <section>
-        <Gallery items={items} ctx={ctx} />
-      </section>
-    </>
-  )
-}
 function Details({ ctx, a, close }: { ctx: Context; a: Asset; close: () => void }) {
   const versions = ctx.assets.filter((x) => x.family === a.family)
   const job = ctx.jobs.find((j) => j.asset === a.id)
@@ -148,6 +111,7 @@ function Details({ ctx, a, close }: { ctx: Context; a: Asset; close: () => void 
             </>
           )}
           {job && <Bundle ctx={ctx} job={job} />}
+          <AssetLinks ctx={ctx} a={a} />
           <NextSteps ctx={ctx} a={a} job={job} />
           <AssetFeedback key={a.id} ctx={ctx} asset={a} job={job} />
           {a.kind === 'scene' && (
@@ -170,6 +134,7 @@ function Details({ ctx, a, close }: { ctx: Context; a: Asset; close: () => void 
             </select>
           </label>
           <div className="row wrap">
+            <ExportPanel items={[a]} />
             <DownloadButton name={a.name + '-v' + a.version + '.png'} href={file(a)} />
             <button className="btn" onClick={() => ctx.go('process', a)}>
               图片后处理
@@ -301,6 +266,7 @@ function App({ user }: { user: Actor }) {
     window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => message(''), 4000)
   }
+  useCompletion(state.jobs, notify)
   async function refresh() {
     try {
       const ticket = ++sequence.current
@@ -429,6 +395,18 @@ function App({ user }: { user: Actor }) {
         className={page === p.id ? 'active' : ''}
         aria-current={page === p.id ? 'page' : undefined}
         title={p.label}
+        onDragOver={(e) => {
+          if (
+            e.dataTransfer.types.includes('application/gameart') &&
+            [...modules, ...tools, batch].some((x) => x.id === p.id)
+          )
+            e.preventDefault()
+        }}
+        onDrop={(e) => {
+          e.preventDefault()
+          const a = state.assets.find((x) => x.id === e.dataTransfer.getData('application/gameart'))
+          if (a && [...modules, ...tools, batch].some((x) => x.id === p.id)) go(p.id, a)
+        }}
         onClick={() => go(p.id)}
       >
         <p.icon />
@@ -528,7 +506,12 @@ function App({ user }: { user: Actor }) {
           {page === 'home' ? (
             <Home ctx={ctx} create={() => open('create')} />
           ) : page === 'library' ? (
-            <Library ctx={ctx} query={query} importFile={() => open('import')} />
+            <Library
+              ctx={ctx}
+              detail={modal === 'detail' ? detail : ''}
+              query={query}
+              importFile={() => open('import')}
+            />
           ) : page === 'queue' ? (
             <Queue ctx={ctx} />
           ) : page === 'templates' || page === 'flows' ? (

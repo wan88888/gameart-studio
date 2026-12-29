@@ -49,7 +49,9 @@ export type Recipe = {
   layers: Layer[]
 }
 export type Preset = Recipe & { star: number; updated: number }
+export type Mark = { frame: number; x: number; y: number }
 export type Feedback = {
+  mark?: Mark
   action: string
   actor: string
   assignee: string
@@ -59,6 +61,9 @@ export type Feedback = {
 }
 export type Options = Partial<Record<Category, string>>
 export type Draft = {
+  fields?: Record<string, unknown>
+  replay?: string
+  snapshots?: Preset[]
   resume?: string
   image?: string
   fps?: number

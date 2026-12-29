@@ -1,5 +1,6 @@
 """Validated work orders, artifact packages and the serial generator."""
 
+import hashlib
 import json
 import re
 import shutil
@@ -9,6 +10,7 @@ import zipfile
 
 import assembly
 import atelier
+import checkpoints
 import forge
 import media
 import production
@@ -16,7 +18,7 @@ import providers
 import storage
 import workflows
 import world
-from database import assets, jobs
+from database import assets, jobs, projects
 from database import preferences as settings
 from sqlalchemy import select
 
@@ -125,6 +127,18 @@ def enqueue(conn, data, root, logged_in, project="default", actor=None):
     items = data["items"]
     if not isinstance(items, list) or not 1 <= len(items) <= 100:
         raise ValueError("一次可提交 1 至 100 个任务")
+    submission = ""
+    if data.get("requestId"):
+        key = json.dumps([(actor or {}).get("id"), data], sort_keys=True).encode()
+        submission = hashlib.sha256(key).hexdigest()
+        conn.execute(select(projects.c.id).where(projects.c.id == project).with_for_update())
+        saved = conn.execute(
+            select(jobs.c.id, jobs.c.batch)
+            .where(jobs.c.project == project, jobs.c.submission == submission)
+            .order_by(jobs.c.position)
+        ).all()
+        if saved:
+            return {"ids": [r.id for r in saved], "batch": saved[0].batch}
     config = {**PREFERENCES, **preferences(conn)}
     specs = []
     for item in items:
@@ -221,6 +235,23 @@ def enqueue(conn, data, root, logged_in, project="default", actor=None):
             raise ValueError("请输入描述或选择参考图")
         name = spec["name"][:48] or spec["prompt"][:16] or media.KINDS[kind]
         spec["hasReference"] = bool((reference or identity) and mode not in ("video", "fx") and not linked)
+        spec["author"] = (actor or {}).get("name", "")
+        origin = spec.get("recipe", {}).get("source") or linked
+        if identity:
+            spec["origin"] = identity
+        if origin:
+            spec["origin"] = (
+                conn.scalar(select(jobs.c.asset).where(jobs.c.id == origin, jobs.c.project == project)) or ""
+            )
+        elif data.get("referenceId"):
+            spec["origin"] = (
+                conn.scalar(
+                    select(assets.c.id).where(
+                        assets.c.id == data["referenceId"], assets.c.project == project, assets.c.trashed == 0
+                    )
+                )
+                or ""
+            )
         ids.append(uid)
         conn.execute(
             jobs.insert().values(
@@ -234,6 +265,7 @@ def enqueue(conn, data, root, logged_in, project="default", actor=None):
                 batch=batch,
                 parent=linked,
                 position=position,
+                submission=submission,
                 project=project,
             )
         )
@@ -262,7 +294,12 @@ def retry(conn, uid, project="default", actor=None, confirmed=()):
         jobs.update()
         .where(jobs.c.project == project, jobs.c.id == uid, jobs.c.status.in_(("failed", "cancelled")))
         .values(
-            status="queued", error="", stage="", cancel_requested=0, spec=json.dumps(spec, ensure_ascii=False)
+            status="queued",
+            error="",
+            stage="",
+            timeline="",
+            cancel_requested=0,
+            spec=json.dumps(spec, ensure_ascii=False),
         )
     )
     if not updated.rowcount:
@@ -288,6 +325,9 @@ def retry(conn, uid, project="default", actor=None, confirmed=()):
 
 def produce(root, job, spec, stage, logged_in, master=None):
     folder = root / job["id"]
+    ready = checkpoints.packed(root, folder, stage)
+    if ready:
+        return ready
     out = folder / uuid.uuid4().hex
     out.mkdir()
     if providers.active(spec) == forge.IMAGE_MODEL and not logged_in():
@@ -301,8 +341,11 @@ def produce(root, job, spec, stage, logged_in, master=None):
     deliver.mkdir()
     if master is not None:
         shutil.copytree(master, out / "master")
-    with workflows.tracking(spec, deliver):
-        return _build(root, job, spec, stage, folder, out, deliver)
+    with checkpoints.session(root, folder, stage), workflows.tracking(spec, deliver):
+        built = _build(root, job, spec, stage, folder, out, deliver)
+    checkpoints.remember(deliver)
+    checkpoints.preview(root, folder, stage, built[0][0])
+    return built
 
 
 def _build(root, job, spec, stage, folder, out, deliver):
@@ -330,6 +373,7 @@ def _build(root, job, spec, stage, folder, out, deliver):
         if spec.get("cells"):
             world.guide(spec, out)
         result = media.generate(spec, out)
+        stage("整理生成结果")
         if kind == "animation" or mode == "sequence":
             frames = list(media.slices(*result))
     if mode != "atelier" and kind == "scene":

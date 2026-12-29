@@ -1,3 +1,5 @@
+import { Markup, reuse } from './FeedbackTools'
+import type { Mark } from './catalog'
 import { useState } from 'react'
 import { clock, file, request, kinds, type Context, type Asset, type Job } from './core'
 import { statusNames } from './catalog'
@@ -7,6 +9,7 @@ export function AssetFeedback({ ctx, asset: a, job }: { ctx: Context; asset: Ass
     [assignee, assign] = useState(''),
     [busy, lock] = useState(false),
     [error, warn] = useState('')
+  const [mark, place] = useState<Mark>()
   const events = ctx.feedback[a.id] || [],
     state = events.at(-1)?.verdict || 'pending'
   const others = ctx.assets.filter((x) => x.family === a.family && x.id !== a.id)
@@ -17,8 +20,9 @@ export function AssetFeedback({ ctx, asset: a, job }: { ctx: Context; asset: Ass
     lock(true)
     warn('')
     try {
-      await request('feedback/' + a.id, { action, note, assignee })
+      await request('feedback/' + a.id, { action, note, assignee, mark: note.trim() ? mark : undefined })
       await ctx.refresh()
+      place(undefined)
       type('')
       assign('')
     } catch (e) {
@@ -27,33 +31,28 @@ export function AssetFeedback({ ctx, asset: a, job }: { ctx: Context; asset: Ass
       lock(false)
     }
   }
-  function revise() {
-    if (!job) return
-    if (job.mode === 'atelier')
-      return ctx.launch('atelier', { mode: job.tool, revisionOf: a.id, name: job.name, prompt: job.brief })
-    const templates = Object.fromEntries(
-      Object.entries(job.templates).filter(([, id]) => ctx.presets.some((p) => p.id === id)),
-    )
-    ctx.launch(job.kind, {
-      revisionOf: a.id,
-      name: job.name,
-      view: job.view,
-      style: job.style,
-      size: job.size,
-      prompt: job.brief,
-      action: job.action,
-      templates,
-      mode: job.mode,
-      cells: job.cells,
-      feedback: [...events].reverse().find((e) => e.note)?.note,
-      reference:
-        job.mode === 'map'
-          ? a.id
-          : job.parent && !templates.profile
-            ? ctx.jobs.find((j) => j.id === job.parent)?.asset
-            : undefined,
-    })
+  async function modify(operation: string) {
+    lock(true)
+    try {
+      if (operation === 'restore-version') {
+        const fresh = await request<{ id: string }>('assets/' + a.id + '/restore-version', {})
+        await ctx.refresh()
+        ctx.inspect({ ...a, id: fresh.id })
+        ctx.notify('已将历史画面恢复为最新版本')
+        return
+      } else await request('library', { ids: [a.id], op: operation })
+      await ctx.refresh()
+    } catch (e) {
+      warn((e as Error).message)
+    } finally {
+      lock(false)
+    }
   }
+  const original =
+    job ||
+    ctx.jobs.find((j) => j.asset === a.origin && others.some((o) => o.id === a.origin)) ||
+    ctx.jobs.find((j) => others.some((o) => o.id === j.asset && o.version < a.version))
+  const oldJob = ctx.jobs.find((j) => j.asset === previous?.id)
   const panel = (
     <div className="stack compact">
       {previous && (
@@ -70,6 +69,22 @@ export function AssetFeedback({ ctx, asset: a, job }: { ctx: Context; asset: Ass
               </button>
             ))}
           </div>
+          {previous && (
+            <small>
+              {[
+                ['尺寸', previous.width + '×' + previous.height, a.width + '×' + a.height],
+                ['帧数', previous.count, a.count],
+                ['帧率', previous.fps, a.fps],
+                ['模型', oldJob?.model, job?.model],
+                ['风格', oldJob?.style, job?.style],
+                ['视角', oldJob?.view, job?.view],
+                ['描述', oldJob?.brief, job?.brief],
+              ]
+                .filter(([, x, y]) => x !== y)
+                .map(([label, x, y]) => label + ' ' + (x || '无') + ' → ' + (y || '无'))
+                .join(' · ') || '主要参数一致'}
+            </small>
+          )}
           <div className="review-compare">
             {[previous, a].map((x) => (
               <div key={x.id}>
@@ -82,6 +97,7 @@ export function AssetFeedback({ ctx, asset: a, job }: { ctx: Context; asset: Ass
           </div>
         </div>
       )}
+      <Markup ctx={ctx} a={a} mark={mark} place={place} events={events} />
       {events.map((e, i) => (
         <div key={i} className="review-event">
           <strong>
@@ -90,6 +106,28 @@ export function AssetFeedback({ ctx, asset: a, job }: { ctx: Context; asset: Ass
           </strong>
           <small>{clock(e.time)}</small>
           {e.note && <p>{e.note}</p>}
+          {e.mark && (
+            <button className="link" onClick={() => place(e.mark)}>
+              定位第 {e.mark.frame} 帧
+            </button>
+          )}
+          {e.mark && job?.tool === 'paint' && e.mark.frame <= 6 && ctx.role !== 'viewer' && (
+            <button
+              className="link"
+              onClick={() =>
+                ctx.launch('atelier', {
+                  mode: 'refine',
+                  name: a.name,
+                  reference: job.id,
+                  revisionOf: a.id,
+                  feedback: e.note,
+                  fields: { frame: e.mark!.frame, fix: e.note.slice(0, 300) },
+                })
+              }
+            >
+              修复此关键帧
+            </button>
+          )}
         </div>
       ))}
       {ctx.role !== 'viewer' && (
@@ -140,9 +178,23 @@ export function AssetFeedback({ ctx, asset: a, job }: { ctx: Context; asset: Ass
                 撤销审核
               </button>
             )}
-            {job && (
-              <button className="link" onClick={revise}>
-                重新生成新版本
+            {state === 'accepted' && (
+              <button
+                className="btn"
+                disabled={busy}
+                onClick={() => modify(a.delivery ? 'remove' : 'delivery')}
+              >
+                {a.delivery ? '移出清单' : '加入交付清单'}
+              </button>
+            )}
+            {others.some((v) => v.version > a.version) && (
+              <button className="link" disabled={busy} onClick={() => modify('restore-version')}>
+                恢复为新版本
+              </button>
+            )}
+            {original && (
+              <button className="link" onClick={() => reuse(ctx, original, a)}>
+                {job ? '重新生成新版本' : '用原任务「' + original.name + '」参数返修'}
               </button>
             )}
           </div>

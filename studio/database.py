@@ -32,6 +32,8 @@ assets = sa.Table(
     string("name"),
     string("kind"),
     *(sa.Column(n, sa.Integer) for n in ("width", "height", "cols", "rows", "count", "fps", "star")),
+    *(string(n) for n in ("folder", "tags", "author", "origin")),
+    sa.Column("delivery", sa.Integer, nullable=False, server_default="0"),
     string("source"),
     string("prompt"),
     sa.Column("created", sa.BigInteger),
@@ -46,6 +48,8 @@ jobs = sa.Table(
     string("name"),
     string("kind"),
     string("spec"),
+    string("timeline"),
+    string("submission"),
     string("status"),
     sa.Column("asset", sa.Text),
     string("error"),
@@ -73,6 +77,7 @@ sessions = sa.Table(
 updates = sa.Table(
     "updates", metadata, sa.Column("id", sa.Integer, primary_key=True), sa.Column("revision", sa.BigInteger)
 )
+sa.Index("ix_submission", jobs.c.project, jobs.c.submission)
 sa.Index("ix_jobs_queue", jobs.c.status, jobs.c.created, jobs.c.position)
 sa.Index("ix_assets_project", assets.c.project, assets.c.trashed, assets.c.created)
 

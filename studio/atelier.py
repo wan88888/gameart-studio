@@ -4,6 +4,7 @@ import json
 import shutil
 from typing import Literal
 
+import checkpoints
 import forge
 import media
 import numpy as np
@@ -226,7 +227,13 @@ class Workshop:
         if not self.r.codex:
             raise ValueError("本地任务禁止调用图片模型")
         self.stage(f"Codex 绘制第 {len(self.receipts) + 1} 张")
-        result, receipt = forge.image(folder, size, refs)
+        result, receipt = checkpoints.obtain(
+            folder,
+            forge.IMAGE_MODEL,
+            [len(self.receipts), size],
+            refs,
+            lambda: forge.image(folder, size, refs),
+        )
         self.receipts.append(receipt)
         prompts = self.dest / "prompts"
         prompts.mkdir(exist_ok=True)

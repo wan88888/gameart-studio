@@ -17,6 +17,7 @@ class Submission(BaseModel):
 
 
 class JobStatus(BaseModel):
+    timeline: list[dict] = Field(default_factory=list)
     tool: str = ""
     brief: str
     style: str
@@ -45,6 +46,7 @@ class JobStatus(BaseModel):
 
 
 class SaveAsset(BaseModel):
+    origin: str = ""
     name: str
     kind: str
     source: str = Field(description="PNG、JPEG 或 WebP 的 Base64 data URL")

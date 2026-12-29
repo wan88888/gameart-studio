@@ -10,6 +10,7 @@ import zipfile
 from itertools import pairwise
 from pathlib import Path
 
+import checkpoints
 import cv2
 import forge
 import numpy as np
@@ -328,10 +329,15 @@ def generate(spec, folder):
         references.insert(pos, folder / "style.png")
         text += f"\n第 {pos + 1} 张图仅参考笔触、材质与色彩，不复制其主体和构图。"
     (folder / "prompt.txt").write_text(text, encoding="utf8")
-    if providers.paid(spec):
-        source, receipt = providers.route(folder, spec["imageModel"], references, size=size)
-    else:
-        source, receipt = forge.image(folder, size, references)
+
+    def generate_source():
+        if providers.paid(spec):
+            return providers.route(folder, spec["imageModel"], references, size=size)
+        return forge.image(folder, size, references)
+
+    source, receipt = checkpoints.obtain(
+        folder, spec.get("imageModel", forge.IMAGE_MODEL), size, references, generate_source
+    )
     with Image.open(source) as generated:
         check_size(*generated.size)
         forge.write(
@@ -364,8 +370,14 @@ def generate_video(spec, folder):
         f"No text, camera movement, cuts, music or audio. {spec['style']} {spec['view']} {spec['prompt']}"
     )
     (folder / "prompt.txt").write_text(prompt, encoding="utf8")
-    path, receipt = providers.route(
-        folder, spec["videoModel"], [folder / "master/master.png"], seconds=spec["seconds"]
+    refs = [folder / "master/master.png"]
+    path, receipt = checkpoints.obtain(
+        folder,
+        spec["videoModel"],
+        spec["seconds"],
+        refs,
+        lambda: providers.route(folder, spec["videoModel"], refs, seconds=spec["seconds"]),
+        video=True,
     )
     target = folder / "deliver"
     forge.write(target / "generation.json", receipt)

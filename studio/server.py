@@ -33,7 +33,19 @@ def db(write=False):
     return database.transaction(DATA, write)
 
 
-def insert(conn, name, kind, result, parent=None, prompt="", source="import", fps=10, project="default"):
+def insert(
+    conn,
+    name,
+    kind,
+    result,
+    parent=None,
+    prompt="",
+    source="import",
+    fps=10,
+    project="default",
+    author="",
+    origin="",
+):
     im, cols, rows, count = result
     uid = uuid.uuid4().hex
     group = parent or uid
@@ -72,6 +84,10 @@ def insert(conn, name, kind, result, parent=None, prompt="", source="import", fp
             count=count,
             fps=fps,
             star=old["star"] if old else 0,
+            folder=old["folder"] if old else "",
+            tags=old["tags"] if old else "",
+            author=author,
+            origin=origin or (old["origin"] if old else ""),
             source=source,
             prompt=prompt,
             created=int(time.time() * 1000),
@@ -170,10 +186,15 @@ def process_next():
                 return True
         conn.execute(jobs.update().where(current).values(status="running", stage="准备素材"))
 
-    def stage(label):
+    timeline = [{"label": "准备素材", "time": int(time.time() * 1000)}]
+
+    def stage(label, preview=""):
+        timeline.append({"label": label, "time": int(time.time() * 1000), "preview": preview})
         with db(True) as conn:
             if not conn.execute(
-                jobs.update().where(current, jobs.c.cancel_requested == 0).values(stage=label)
+                jobs.update()
+                .where(current, jobs.c.cancel_requested == 0)
+                .values(stage=label, timeline=json.dumps(timeline, ensure_ascii=False))
             ).rowcount:
                 raise Cancelled()
 
@@ -197,6 +218,7 @@ def process_next():
         if "production" in original:
             spec["production"] = original["production"]
         result, source, product = orders.produce(DATA, job, spec, stage, logged_in, master)
+        stage("发布资源与入库")
         storage.publish(DATA, DATA / product)
         with db(True) as conn:
             if conn.scalar(select(jobs.c.cancel_requested).where(current).with_for_update()):
@@ -211,6 +233,8 @@ def process_next():
                 source=source,
                 fps=spec["fps"],
                 project=job["project"],
+                author=original.get("author", ""),
+                origin=(parent["asset"] if job["parent"] else original.get("origin", "")),
             )
             conn.execute(
                 jobs.update()
@@ -280,6 +304,8 @@ def change(conn, endpoint, data, project="default", actor=None):
         kind = data["kind"]
         if kind not in {*media.KINDS, "sheet", "image"}:
             raise ValueError("请选择素材类型")
+        if data.get("origin"):
+            production.asset_row(conn, project, data["origin"])
         name = str(data["name"]).strip() or "未命名素材"
         uid = insert(
             conn,
@@ -287,6 +313,8 @@ def change(conn, endpoint, data, project="default", actor=None):
             kind,
             (im, *media.grid(data, im)),
             parent=data.get("family"),
+            origin=data.get("origin", ""),
+            author=(actor or {}).get("name", ""),
             fps=media.bounded(data.get("fps", 10), 1, 30),
             project=project,
         )

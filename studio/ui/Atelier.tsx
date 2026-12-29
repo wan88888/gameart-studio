@@ -1,3 +1,4 @@
+import { TemplatePreview, LiveView } from './LiveView'
 import { Editor, type Form as DraftForm } from './Drafts'
 import { Preflight, useUpload, useDimensions, mapIssue, friendly } from './Preflight'
 import { useEffect, useRef, useState } from 'react'
@@ -367,6 +368,7 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
     [busy, lock] = useState(false),
     [error, warn] = useState(''),
     [connected, connect] = useState(false)
+  const [assetId, saveId] = field('assetId', draft?.image?.startsWith('data:') ? '' : draft?.image || '')
   const [color, tint] = field('color', '#3387bb'),
     [mirror, reflect] = field('mirror', true),
     [form, shape] = field('form', 'chest'),
@@ -449,6 +451,7 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
   function upload(file?: File | Asset) {
     return picture.read(file, (data) => {
       setURL(data)
+      saveId(file instanceof File ? '' : file?.id || '')
       change([])
       mark([])
       retouch(false)
@@ -544,6 +547,7 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
       }
       const recipe = { tool, codex, ...settings[tool], source: needsPrior ? previous?.id : '' }
       const { ids } = await request<{ ids: string[] }>('generate', {
+        requestId: editor.requestId,
         items: [
           {
             mode: 'atelier',
@@ -555,9 +559,11 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
             prompt: prompt.trim(),
             fps,
             revisionOf: draft?.revisionOf,
+            replay: draft?.replay,
           },
         ],
         reference: canUpload ? url : '',
+        referenceId: canUpload && url ? assetId : undefined,
       })
       await editor.finish(ids, { prior: previous?.id || '' })
       await ctx.refresh()
@@ -577,6 +583,7 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
             {draft?.revisionOf ? ' · 新版本' : ''}
           </h2>
           <p>{hint}</p>
+          {draft?.feedback && <p className="review-event">审核意见 · {draft.feedback}</p>}
         </div>
         <label>
           素材名称
@@ -922,13 +929,16 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
       </div>
       <div className="stack">
         {['directions', 'turn'].includes(tool) && (
-          <div className="panel stack compact">
-            <h3>模板示例</h3>
-            <div className="forge-sample">
-              <img alt={title + '模板'} src={'/art/forge/' + (tool === 'turn' ? form : 'scout') + '.webp'} />
-            </div>
-            <small>示例使用默认配色。完成后在下方查看本次成品。</small>
-          </div>
+          <TemplatePreview
+            key={form}
+            name={tool === 'turn' ? form : 'scout'}
+            color={color}
+            fps={fps}
+            angles={tool === 'turn' ? angles : 4}
+          />
+        )}
+        {url && ['props', 'effects', 'walk'].includes(tool) && (
+          <LiveView url={url} cols={tool === 'walk' ? 2 : cols} rows={tool === 'walk' ? 1 : rows} />
         )}
         <section className="panel stack">
           <div className="row between">

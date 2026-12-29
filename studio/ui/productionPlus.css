@@ -1,0 +1,292 @@
+.library-bar {
+  margin: 20px 0 12px;
+  align-items: flex-end;
+}
+.library-bar label,
+.advanced label {
+  font-size: 13px;
+  color: #60636c;
+  min-width: 0;
+}
+.library-bar label {
+  width: 155px;
+}
+.library-bar select,
+.advanced select {
+  background: white;
+  margin-top: 5px;
+  color: #333;
+}
+.advanced {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  margin-bottom: 15px;
+}
+.library-help {
+  display: block;
+  margin-top: 20px;
+}
+.library-help + section,
+.bulk + section {
+  margin-top: 13px;
+}
+.bulk {
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid #f4dbc9;
+  background: #fff7f0;
+}
+.bulk .row {
+  gap: 8px;
+}
+.bulk .btn,
+.live-toolbar .btn {
+  font-size: 13px;
+  min-height: 34px;
+  padding: 7px 12px;
+}
+.asset.picked {
+  outline: 2px solid var(--accent);
+}
+.asset input.asset-select {
+  position: absolute;
+  top: 9px;
+  left: 9px;
+  z-index: 1;
+  width: 20px;
+  height: 20px;
+  cursor: pointer;
+}
+.asset[draggable='true'] .cover {
+  cursor: grab;
+}
+.delivery-choice {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 32% 1fr;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  align-items: center;
+  gap: 8px;
+}
+.delivery-choice.chosen {
+  border-color: var(--accent);
+  background: var(--peach);
+}
+.live-view {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.live-view.immersive {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  background: white;
+  padding: 22px;
+}
+.live-view.immersive .live-panes {
+  flex: 1;
+}
+.live-toolbar {
+  gap: 5px;
+}
+.live-panes {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  touch-action: none;
+  cursor: move;
+}
+.live-pane {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+  min-height: 390px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+.live-pane small {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  background: #242735ce;
+  color: white;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.live-bitmap {
+  position: relative;
+  pointer-events: none;
+}
+.live-bitmap img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+.pixel-lines {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, #65758b88 var(--stroke), transparent var(--stroke)),
+    linear-gradient(to bottom, #65758b88 var(--stroke), transparent var(--stroke));
+}
+.forge-sample canvas {
+  height: 196px;
+  image-rendering: pixelated;
+  max-width: 100%;
+  object-fit: contain;
+}
+.mark-tool {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.mark-frame {
+  display: block;
+  position: relative;
+  margin: auto;
+  overflow: hidden;
+  cursor: crosshair;
+  outline: 1px solid #e2e2e2;
+  image-rendering: pixelated;
+}
+.mark-frame b,
+.mark-frame i {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+}
+.mark-frame b {
+  width: 14px;
+  height: 14px;
+  background: #ef581a;
+  box-shadow:
+    0 0 0 2px white,
+    0 1px 5px #0006;
+}
+.mark-frame .selected-pin {
+  background: #057ace;
+  outline: 2px solid #057ace;
+  outline-offset: 3px;
+}
+.mark-tool input[type='color'] {
+  max-width: 66px;
+  padding: 5px;
+}
+.task-progress {
+  margin: 10px 0;
+  font-size: 13px;
+  display: grid;
+  gap: 9px;
+  max-width: 520px;
+}
+.task-progress .link {
+  font-size: 13px;
+  width: fit-content;
+}
+.phase-track {
+  display: flex;
+  gap: 4px;
+}
+.phase-track div {
+  border-top: 4px solid #eee;
+  flex: 1;
+  font-size: 12px;
+  padding-top: 5px;
+  color: #797e87;
+}
+.phase-track .passed {
+  border-color: #37b189;
+  color: #167e60;
+}
+.phase-track .current {
+  border-color: var(--accent);
+  color: var(--deep);
+}
+.phase-track .stopped {
+  border-color: #d3493a;
+  color: #b53b30;
+}
+.task-progress summary {
+  cursor: pointer;
+}
+.task-progress ol {
+  margin: 6px 0;
+  padding: 0;
+  list-style: none;
+}
+.task-progress li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 3px 0;
+}
+.task-progress time {
+  color: #81858f;
+}
+.job img.step-image {
+  width: 100%;
+  height: auto;
+  max-height: 68vh;
+  object-fit: contain;
+}
+@media (max-width: 700px) {
+  .library-bar label {
+    flex: 1 1 40%;
+  }
+  .library-bar .grow {
+    display: none;
+  }
+  .live-pane {
+    min-height: 275px;
+  }
+  .job.row {
+    flex-wrap: wrap;
+  }
+  .job.row > .grow {
+    flex: 1 1 70%;
+  }
+  .job.row > img {
+    width: 44px;
+    height: 44px;
+  }
+  .delivery-choice {
+    grid-template-columns: 1fr;
+  }
+}
+.spark-stage {
+  background: #232636;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+}
+.spark-stage > div {
+  aspect-ratio: 1;
+  width: min(100%, 260px);
+  image-rendering: pixelated;
+}
+.queue-search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 0;
+}
+.queue-search input {
+  max-width: 420px;
+  min-width: 0;
+}
+.queue-search small {
+  white-space: nowrap;
+}

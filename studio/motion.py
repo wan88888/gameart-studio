@@ -2,7 +2,9 @@
 
 import hashlib
 import math
+import sys
 
+import forge
 import media
 import sprites
 from forge import VIDEO, load, run, write
@@ -21,7 +23,10 @@ PHASES = {
 FX = ["爆炸特效", "消除特效", "奖励特效", "魔法特效"]
 
 
-def fx(spec, out):
+sys.path.append(str(forge.SKILLS / "codeart2d" / "scripts"))
+
+
+def fx_recipe(spec):
     kind = FX.index(spec["view"])
     color = ImageColor.getrgb(spec["color"])
 
@@ -74,7 +79,7 @@ def fx(spec, out):
         shape["colors"] = list(palette)
         if shape["type"] != "slash":
             shape["atMs"] = 0
-    recipe = {
+    return {
         "schema": "codeart2d.fx.v1",
         "canvas": [96, 96],
         "origin": [48, 48],
@@ -90,7 +95,23 @@ def fx(spec, out):
             }
         ],
     }
-    path = write(out / "effect.json", recipe)
+
+
+def preview_fx(spec):
+    """Use the same primitives and rasterizer as the full Forge runtime export."""
+    import fx_build
+
+    fxspec = fx_build.FxSpec(fx_recipe(spec), base=forge.ROOT)
+    renderer = fx_build.FxRenderer(fxspec, route="pixel", zoom=1, ss=8, coverage=0.5, backend="auto")
+    try:
+        baked = fx_build.bake_effect(fxspec.effects[0], renderer)
+    except fx_build.CodeArtError as exc:
+        raise ValueError("粒子预览失败，请调整粒子参数") from exc
+    return [Image.fromarray(data) for data in baked["images"]]
+
+
+def fx(spec, out):
+    path = write(out / "effect.json", fx_recipe(spec))
     target = out / "fx"
     run(
         "codeart2d",

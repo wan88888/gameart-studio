@@ -87,6 +87,7 @@ export type Form = {
   field: <T>(name: string, initial: T) => [T, Dispatch<SetStateAction<T>>]
   has: (name: string) => boolean
   finish: (ids?: string[], defaults?: Fields) => Promise<void>
+  requestId: string
   controls: ReactNode
   pro: boolean
 }
@@ -168,7 +169,8 @@ function FieldsEditor({
   page,
   tool,
 }: EditorProps & { doc: Document; warning: string; fresh: () => void }) {
-  const [values, update] = useState(doc.values)
+  const intent = useRef(doc.entry.id)
+  const [values, update] = useState(() => (doc.entry.updated ? doc.values : doc.seed?.fields || doc.values))
   const [message, show] = useState(warning || (doc.entry.updated ? '已恢复本机草稿' : ''))
   const last = useRef<Fields>(doc.values)
   const revision = useRef(0)
@@ -194,7 +196,7 @@ function FieldsEditor({
         })),
     ]
   }
-  const seed = doc.seed
+  const seed = doc.seed && { ...doc.seed, fields: undefined }
   const title = String(values.name || seed?.name || values.prompt || seed?.prompt || '')
     .trim()
     .slice(0, 36)
@@ -226,6 +228,7 @@ function FieldsEditor({
       })
   }, [values])
   async function finish(ids: string[] = [], defaults: Fields = {}) {
+    intent.current = newId()
     revision.current++
     stored.current = false
     try {
@@ -283,7 +286,7 @@ function FieldsEditor({
   )
   return children(
     { ...ctx, draft: seed, input: ctx.assets.find((a) => a.id === doc.input) },
-    { field, has: (k) => k in values, finish, controls, pro },
+    { requestId: intent.current, field, has: (k) => k in values, finish, controls, pro },
   )
 }
 

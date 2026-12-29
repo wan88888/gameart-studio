@@ -1,6 +1,7 @@
 """FastAPI transport for the browser and authenticated integrations."""
 
 import asyncio
+import base64
 import json
 import os
 import re
@@ -14,6 +15,7 @@ from typing import Annotated, Literal
 import access
 import assembly
 import atelier
+import delivery
 import forge
 import jobs as orders
 import media
@@ -60,6 +62,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
+
+import motion
 
 TOOLS = threading.BoundedSemaphore(2)
 cookie = "studio_session"
@@ -309,6 +313,7 @@ def job_info(row):
                 "cancel_requested",
             )
         },
+        "timeline": json.loads(row["timeline"] or "[]"),
         "tool": spec.get("recipe", {}).get("tool", ""),
         "verdict": json.loads(row["review"] or "{}").get("verdict"),
         "packaged": int(bool(row["product"])),
@@ -490,6 +495,8 @@ def unpack(uid: str, project: Project):
                     row["kind"],
                     atelier.single(storage.cached(server.DATA, folder / (key + ".png"))),
                     source=source,
+                    author=spec.get("author", ""),
+                    origin=row["asset"],
                     project=project,
                     prompt=spec["prompt"],
                 )
@@ -573,6 +580,7 @@ def collection(uid: str, project: Project):
 
 
 class Item(BaseModel):
+    replay: str = ""
     recipe: atelier.Recipe | None = None
     styleId: str = ""
     profileId: str = ""
@@ -599,6 +607,7 @@ class Item(BaseModel):
 
 
 class Generate(BaseModel):
+    requestId: str = Field("", max_length=100)
     items: list[Item] = Field(min_length=1, max_length=100)
     reference: str = Field("", description="可选参考图，使用 Base64 data URL")
     referenceId: str = ""
@@ -661,8 +670,8 @@ def preferences(body: Settings, project: Project):
 
 
 @app.post("/api/save", dependencies=[Depends(writer)])
-def save(body: SaveAsset, project: Project):
-    return change("save", body.model_dump(exclude_none=True), project)
+def save(body: SaveAsset, project: Project, user: User):
+    return change("save", body.model_dump(exclude_none=True), project, user)
 
 
 @app.post("/api/review", dependencies=[Depends(writer)])
@@ -681,6 +690,21 @@ def task(request: Request, body: Ticket, project: Project, user: User):
 @app.post("/api/restore", dependencies=[Depends(writer)])
 def family(request: Request, body: Family, project: Project):
     return change(request.url.path.split("/")[-1], body.model_dump(), project)
+
+
+class EffectSample(BaseModel):
+    view: Literal["爆炸特效", "消除特效", "奖励特效", "魔法特效"]
+    prompt: str = Field("", max_length=1200)
+    color: str = Field(pattern=r"^#[a-fA-F0-9]{6}$")
+    intensity: int = Field(ge=4, le=40)
+
+
+@app.post("/api/effect-preview")
+def effect_preview(body: EffectSample, user: User):
+    with TOOLS:
+        frames = motion.preview_fx(body.model_dump())
+        image, cols, rows, count = media.pack(frames, 4)
+        return {"source": server.as_url(media.png(image)), "cols": cols, "rows": rows, "count": count}
 
 
 @app.post("/api/tool")
@@ -751,7 +775,14 @@ def change_preset(uid: str, body: EntryAction, project: Project):
         return {}
 
 
+class Mark(BaseModel):
+    frame: int = Field(ge=1, le=256)
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+
+
 class Feedback(BaseModel):
+    mark: Mark | None = None
     action: Literal["submit", "accepted", "revise", "comment", "pending"]
     note: str = Field("", max_length=400)
     assignee: str = ""
@@ -760,7 +791,16 @@ class Feedback(BaseModel):
 @app.post("/api/feedback/{uid}", dependencies=[Depends(writer)])
 def feedback(uid: str, body: Feedback, project: Project, user: User):
     with server.db(True) as conn:
-        return production.review(conn, project, uid, body.action, body.note, body.assignee, user)
+        return production.review(
+            conn,
+            project,
+            uid,
+            body.action,
+            body.note,
+            body.assignee,
+            user,
+            body.mark.model_dump() if body.mark else None,
+        )
 
 
 @app.get("/api/batch-template")
@@ -859,6 +899,266 @@ def mix_direction(
         if not folder:
             raise HTTPException(404, "该素材没有八方向动画")
         return FileResponse(storage.cached(server.DATA, folder / name))
+
+
+@app.get("/api/samples/{name}", response_class=Response)
+def sample_frames(name: Literal["scout", "bottle", "chest", "tower"], user: User):
+    from PIL import Image, ImageSequence
+
+    with Image.open(server.ROOT / "studio/public/art/forge" / (name + ".webp")) as src:
+        sheet = Image.new("RGBA", (src.width * src.n_frames, src.height))
+        for i, frame in enumerate(ImageSequence.Iterator(src)):
+            sheet.paste(frame, (i * src.width, 0))
+    return Response(media.png(sheet), media_type="image/png")
+
+
+class Selection(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=100)
+
+
+class Organize(Selection):
+    op: Literal["move", "tags", "star", "unstar", "trash", "delivery", "remove"]
+    folder: str = Field("", max_length=60)
+    tags: list[str] = Field(default_factory=list, max_length=20)
+
+
+@app.post("/api/library", dependencies=[Depends(writer)])
+def organize(body: Organize, project: Project):
+    with server.db(True) as conn:
+        selected = [production.asset_row(conn, project, uid, True) for uid in sorted(set(body.ids))]
+        if body.op in ("delivery", "remove"):
+            for row in selected:
+                if body.op == "delivery":
+                    events = production.history(conn, project, row["id"])
+                    if not events or events[-1]["verdict"] != "accepted":
+                        raise ValueError("仅可将已确认采用的版本加入交付清单")
+                conn.execute(
+                    assets.update()
+                    .where(assets.c.id == row["id"])
+                    .values(delivery=int(body.op == "delivery"))
+                )
+            return {"count": len(selected)}
+        families = {row["family"] for row in selected}
+        if body.op == "trash":
+            for family in sorted(families):
+                server.change(conn, "trash", {"family": family}, project)
+        else:
+            if body.op == "tags":
+                tags = list(dict.fromkeys(v.strip() for v in body.tags if v.strip()))
+                if any(len(v) > 24 or "," in v for v in tags):
+                    raise ValueError("每个标签最多 24 字，不能包含逗号")
+                update = {"tags": ",".join(tags)}
+            elif body.op == "move":
+                update = {"folder": body.folder.strip()}
+            else:
+                update = {"star": int(body.op == "star")}
+            conn.execute(
+                assets.update()
+                .where(assets.c.family.in_(families), assets.c.project == project)
+                .values(**update)
+            )
+    return {"count": len(families)}
+
+
+@app.post("/api/assets/{uid}/restore-version", dependencies=[Depends(writer)])
+def restore_version(uid: str, project: Project, user: User):
+    with server.db(True) as conn:
+        a = production.asset_row(conn, project, uid, True)
+        im = media.read(storage.cached(server.DATA, server.DATA / (uid + ".png")).read_bytes())
+        fresh = server.insert(
+            conn,
+            a["name"],
+            a["kind"],
+            (im, a["cols"], a["rows"], a["count"]),
+            parent=a["family"],
+            prompt=a["prompt"],
+            source="restore",
+            fps=a["fps"],
+            project=project,
+            author=user["name"],
+            origin=uid,
+        )
+    return {"id": fresh}
+
+
+class Dot(Mark):
+    radius: int = Field(ge=0, le=32)
+    color: str = Field(pattern=r"^(erase|#[a-fA-F0-9]{6})$")
+
+
+class Repair(BaseModel):
+    dots: list[Dot] = Field(min_length=1, max_length=512)
+
+
+@app.post("/api/assets/{uid}/repair", dependencies=[Depends(writer)])
+def repair_frame(uid: str, body: Repair, project: Project, user: User):
+    from PIL import ImageDraw
+
+    with server.db(True) as conn:
+        a = production.asset_row(conn, project, uid, True)
+        image = media.read(storage.cached(server.DATA, server.DATA / (uid + ".png")).read_bytes())
+        w, h = a["width"] // a["cols"], a["height"] // a["rows"]
+        for dot in body.dots:
+            if dot.frame > a["count"]:
+                raise ValueError("帧号超出素材范围")
+            x = min(w - 1, int(w * dot.x))
+            y = min(h - 1, int(h * dot.y))
+            r = dot.radius
+            l = ((dot.frame - 1) % a["cols"]) * w
+            t = ((dot.frame - 1) // a["cols"]) * h
+            area = image.crop((l + x - r, t + y - r, l + x + r + 1, t + y + r + 1))
+            ink = (0, 0, 0, 0) if dot.color == "erase" else dot.color
+            ImageDraw.Draw(area).ellipse((0, 0, 2 * r, 2 * r), fill=ink)
+            if not r:
+                ImageDraw.Draw(area).point((0, 0), fill=ink)
+            left, top = max(0, x - r), max(0, y - r)
+            patch = area.crop(
+                (left - x + r, top - y + r, min(w, x + r + 1) - x + r, min(h, y + r + 1) - y + r)
+            )
+            image.paste(patch, (l + left, t + top))
+        fresh = server.insert(
+            conn,
+            a["name"],
+            a["kind"],
+            (image, a["cols"], a["rows"], a["count"]),
+            parent=a["family"],
+            prompt=a["prompt"],
+            source="repair",
+            fps=a["fps"],
+            project=project,
+            author=user["name"],
+            origin=uid,
+        )
+    return {"id": fresh}
+
+
+class Delivery(Selection):
+    preset: Literal["preview", "art", "cocos", "unity", "godot", "playmix", "generic"]
+
+
+@app.post("/api/delivery", response_class=StreamingResponse)
+def deliver(body: Delivery, project: Project):
+    stream = tempfile.TemporaryFile()
+    try:
+        with TOOLS, server.db() as conn:
+            delivery.selection(conn, server.DATA, project, body.ids, body.preset, stream)
+        stream.seek(0)
+    except Exception:
+        stream.close()
+        raise
+
+    def chunks():
+        with stream:
+            while chunk := stream.read(262144):
+                yield chunk
+
+    return StreamingResponse(
+        chunks(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="gameart-{body.preset}.zip"'},
+    )
+
+
+@app.get("/api/jobs/{uid}/step/{token}", response_class=FileResponse)
+def intermediate(uid: str, token: str, project: Project):
+    row = get_job(project, uid)
+    if not re.fullmatch("[a-f0-9]{64}", token) or not any(
+        t.get("preview") == token for t in json.loads(row["timeline"] or "[]")
+    ):
+        raise HTTPException(404, "没有这张过程图")
+    return FileResponse(storage.cached(server.DATA, server.DATA / uid / "checkpoints" / (token + ".png")))
+
+
+@app.get("/api/jobs/{uid}/settings", dependencies=[Depends(writer)])
+def settings_for_edit(uid: str, project: Project):
+    row = get_job(project, uid)
+    spec = json.loads(row["spec"])
+    if row["status"] == "done":
+        with server.db() as conn:
+            production.asset_row(conn, project, row["asset"])
+    info = job_info(row)
+    fields = {
+        k: spec[k] for k in ("fps", "color", "intensity", "imageModel", "videoModel", "keyMode") if k in spec
+    }
+    fields["cycle"] = spec.get("findCycle", False)
+    if spec["mode"] == "video":
+        raw = storage.cached(server.DATA, server.DATA / uid / "input").read_bytes()
+        fields.update(
+            video="data:application/octet-stream;base64," + base64.b64encode(raw).decode(),
+            fileName="原任务视频",
+        )
+    elif spec.get("hasReference") or row["parent"]:
+        key = row["parent"] and get_job(project, row["parent"])["asset"]
+        if spec.get("hasReference") or key:
+            path = server.DATA / (key + ".png") if key else server.DATA / uid / "reference.png"
+            fields["reference"] = server.as_url(storage.cached(server.DATA, path).read_bytes())
+            fields["referenceId"] = key or spec.get("origin", "")
+    if recipe := spec.get("recipe"):
+        fields.update(
+            {
+                k: v
+                for k, v in recipe.items()
+                if k not in ("tool", "codex", "view", "source", "hand", "poses", "styles", "labels")
+            }
+        )
+        fields.update(
+            url=fields.pop("reference", ""),
+            assetId=fields.pop("referenceId", ""),
+            prior=recipe["source"],
+            ai=recipe["codex"],
+            view=recipe["view"],
+            hands=bool(recipe["hand"]),
+            box=recipe["hand"] or [],
+            keys="\n".join(recipe["poses"]),
+            styles="\n".join(recipe["styles"]),
+            labels="\n".join(recipe["labels"]),
+        )
+    snapshots = [spec["production"][k] for k in info["templates"]]
+    return {
+        "fields": fields,
+        "snapshots": snapshots,
+        "templates": info["templates"],
+        "mode": info["tool"] or info["mode"],
+        "prompt": info["brief"],
+        "view": info["view"],
+        "size": info["size"],
+        "style": info["style"],
+        "action": info["action"],
+        "cells": info["cells"],
+        "name": info["name"],
+        "replay": uid,
+    }
+
+
+class RetryList(Selection):
+    paidModels: list[str] = Field(default_factory=list, max_length=100)
+
+
+@app.post("/api/retry-many", dependencies=[Depends(writer)])
+def retry_many(body: RetryList, project: Project, user: User):
+    ids = list(dict.fromkeys(body.ids))
+    with server.db(True) as conn:
+        rows = (
+            conn.execute(
+                select(jobs)
+                .where(jobs.c.project == project, jobs.c.id.in_(ids), jobs.c.status == "failed")
+                .order_by(jobs.c.position)
+                .with_for_update()
+            )
+            .mappings()
+            .all()
+        )
+        if len(rows) != len(ids):
+            raise ValueError("部分任务状态已变，请刷新后再试")
+        specs = [json.loads(row["spec"]) for row in rows]
+        providers.authorize(conn, specs, body.paidModels, user)
+        for row, spec in zip(rows, specs, strict=True):
+            model = providers.paid(spec)
+            if row["stage"] == "blocked" and row["parent"] in ids and not model:
+                continue
+            orders.retry(conn, row["id"], project, user, [model] if model else [])
+    server.READY.set()
+    return {"ids": ids}
 
 
 app.mount("/", StaticFiles(directory=server.WEB, html=True, check_dir=False), name="studio")

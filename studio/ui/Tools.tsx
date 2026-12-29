@@ -1,3 +1,4 @@
+import { LiveView } from './LiveView'
 import type { Form } from './Drafts'
 import { WorkshopLinks } from './Atelier'
 import { SpritePreview } from './SpritePreview'
@@ -133,14 +134,47 @@ export function Tools({ ctx, page, form }: { ctx: Context; page: string; form: F
     setFrame(0)
     setDirty(merge)
   }
+  const [live, setLive] = useState<Result>()
+  const [liveError, warn] = useState('')
+  useEffect(() => {
+    let current = true
+    setLive(undefined)
+    warn('')
+    if (!process || !original || !dirty) return
+    const timer = setTimeout(() => {
+      request<Result>('tool', {
+        op: 'process',
+        source: original,
+        scale,
+        trim,
+        cutout,
+        pixel,
+        tolerance,
+        unpremultiply,
+      })
+        .then((v) => {
+          if (current) setLive(v)
+        })
+        .catch((e) => {
+          if (current) warn(e.message)
+        })
+    }, 280)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  }, [process, original, scale, trim, cutout, pixel, tolerance, unpremultiply, dirty])
   function apply() {
     void run(async () => {
-      const next = await request<Result>(
-        'tool',
-        merge
-          ? { op: 'merge', sources: parts, cols }
-          : { op: 'process', source: original, scale, trim, cutout, pixel, tolerance, unpremultiply },
-      )
+      const next =
+        process && live
+          ? { ...live }
+          : await request<Result>(
+              'tool',
+              merge
+                ? { op: 'merge', sources: parts, cols }
+                : { op: 'process', source: original, scale, trim, cutout, pixel, tolerance, unpremultiply },
+            )
       if (process && origin && !trim) {
         next.cols = origin.cols
         next.rows = origin.rows
@@ -158,6 +192,7 @@ export function Tools({ ctx, page, form }: { ctx: Context; page: string; form: F
         name,
         fps,
         kind: version ? origin?.kind : process ? 'image' : preview ? 'animation' : 'sheet',
+        origin: origin?.id,
         family: version ? origin?.family : undefined,
       })
       await form.finish()
@@ -382,38 +417,38 @@ export function Tools({ ctx, page, form }: { ctx: Context; page: string; form: F
         </div>
         <div className="panel stack">
           <div className="row between">
-            <h3>{dirty ? '原图预览' : preview ? '播放预览' : '画布预览'}</h3>
+            <h3>{process ? '实时处理' : dirty ? '原图预览' : preview ? '播放预览' : '画布预览'}</h3>
             {url && (
               <small>
                 {dims[0]} × {dims[1]} px
               </small>
             )}
           </div>
-          <div className="stage checked">
-            {busy ? (
-              <LoaderCircle className="spin" />
-            ) : !url ? (
-              <div className="empty">上传素材后在这里预览</div>
-            ) : preview && valid ? (
-              <SpritePreview url={url} fw={fw} fh={fh} cols={cols} frame={frame} />
-            ) : (
-              <div
-                className="sheet"
-                style={{
-                  aspectRatio: dims[0] + '/' + dims[1],
-                  width: 'min(96%, ' + (410 * dims[0]) / dims[1] + 'px)',
-                }}
-              >
-                <img src={url} alt="预览" />
-                {!process && valid && !dirty && (
-                  <div
-                    className="grid-lines"
-                    style={{ backgroundSize: (fw / dims[0]) * 100 + '% ' + (fh / dims[1]) * 100 + '%' }}
-                  />
-                )}
-              </div>
-            )}
-          </div>
+          {process && dirty && (
+            <small className={liveError ? 'error' : ''}>
+              {liveError || (live ? '预览已更新，点击应用处理后可保存。' : original ? '正在更新预览…' : '')}
+            </small>
+          )}
+          {url && !preview && !busy ? (
+            <LiveView
+              url={process && dirty ? live?.source || original : url}
+              original={process ? original : undefined}
+              cols={!process && valid ? cols : 1}
+              rows={!process && valid ? rows : 1}
+            />
+          ) : (
+            <div className="stage checked">
+              {busy ? (
+                <LoaderCircle className="spin" />
+              ) : !url ? (
+                <div className="empty">上传素材后在这里预览</div>
+              ) : preview && valid ? (
+                <SpritePreview url={url} fw={fw} fh={fh} cols={cols} frame={frame} />
+              ) : (
+                <small>请检查网格设置</small>
+              )}
+            </div>
+          )}
           {url && preview && valid && (
             <div className="row controls">
               <button aria-label="上一帧" className="icon" onClick={() => step(frame - 1)}>

@@ -125,9 +125,26 @@ def save(conn, project, recipe):
 
 def resolve(conn, project, item):
     data = {}
+    frozen = {}
+    if item.get("replay"):
+        saved = conn.execute(
+            select(jobs.c.spec, jobs.c.asset).where(jobs.c.id == item["replay"], jobs.c.project == project)
+        ).first()
+        if not saved:
+            raise ValueError("原任务不存在")
+        if saved.asset:
+            source = asset_row(conn, project, saved.asset)
+        if item.get("revisionOf") and (
+            not saved.asset or source["family"] != asset_row(conn, project, item["revisionOf"])["family"]
+        ):
+            raise ValueError("原任务与修改版本不匹配")
+        frozen = json.loads(saved.spec).get("production", {})
     for kind in ("style", "profile", "prompt", "flow"):
         uid = item.get(kind + "Id")
         if not uid:
+            continue
+        if frozen.get(kind, {}).get("id") == uid:
+            data[kind] = frozen[kind]
             continue
         row = (
             conn.execute(
@@ -200,7 +217,7 @@ def history(conn, project, asset):
     ]
 
 
-def review(conn, project, asset, action, note, assignee, actor):
+def review(conn, project, asset, action, note, assignee, actor, mark=None):
     import playmix
 
     item = asset_row(conn, project, asset, True)
@@ -229,6 +246,12 @@ def review(conn, project, asset, action, note, assignee, actor):
         "time": now(),
         "assignee": assignee if action == "submit" else last.get("assignee", ""),
     }
+    if mark:
+        if mark["frame"] > item["count"] or not note.strip():
+            raise ValueError("请检查批注帧号并填写意见")
+        event["mark"] = mark
+    if event["verdict"] != "accepted":
+        conn.execute(assets.update().where(assets.c.id == asset).values(delivery=0))
     raw = json.dumps(event, ensure_ascii=False)
     conn.execute(
         reviews.insert().values(

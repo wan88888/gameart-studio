@@ -136,6 +136,11 @@ export const kinds: Record<string, string> = {
 }
 export type Grid = { cols: number; rows: number; count: number; fps: number }
 export type Asset = Grid & {
+  folder: string
+  tags: string
+  author: string
+  origin: string
+  delivery: number
   id: string
   name: string
   kind: string
@@ -149,6 +154,7 @@ export type Asset = Grid & {
   created: number
 }
 export type Job = {
+  timeline?: { label: string; time: number; preview?: string }[]
   tool: string
   model: string | null
   paid: boolean
@@ -325,14 +331,43 @@ export function Upload({
     </>
   )
 }
-export function Gallery({ items, ctx, pick }: { items: Asset[]; ctx: Context; pick?: (a: Asset) => void }) {
+export function Gallery({
+  items,
+  ctx,
+  pick,
+  selected,
+}: {
+  selected?: string[]
+  items: Asset[]
+  ctx: Context
+  pick?: (a: Asset) => void
+}) {
   return items.length ? (
     <div className="gallery">
       {items.map((a) => (
-        <article className="asset" key={a.id}>
+        <article
+          data-id={a.id}
+          draggable={!pick}
+          onDragStart={(e) => {
+            e.dataTransfer.setData('application/gameart', a.id)
+            e.dataTransfer.effectAllowed = 'copy'
+          }}
+          className={'asset ' + (selected?.includes(a.id) ? 'picked' : '')}
+          key={a.id}
+        >
+          {selected && (
+            <input
+              type="checkbox"
+              className="asset-select"
+              aria-label={'选择 ' + a.name}
+              checked={selected.includes(a.id)}
+              onChange={() => pick?.(a)}
+            />
+          )}
           <button className="cover" onClick={() => (pick ? pick(a) : ctx.inspect(a))}>
             <div className="thumb checked">
               <img
+                draggable={false}
                 src={file(a, true)}
                 alt={a.name}
                 className={a.source === 'sample' && a.count === 1 ? 'fill' : ''}
