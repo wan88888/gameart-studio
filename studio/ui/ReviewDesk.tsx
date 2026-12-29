@@ -161,8 +161,8 @@ export function AssetFeedback({ ctx, asset: a, job }: { ctx: Context; asset: Ass
   )
 }
 export function ReviewDesk({ ctx }: { ctx: Context }) {
-  const [tab, select] = useState(''),
-    [mine, filter] = useState(false)
+  const [tab, select] = useState(ctx.draft?.filter === 'submitted' ? 'submitted' : ''),
+    [mine, filter] = useState(ctx.draft?.filter === 'mine')
   const entries = ctx.assets
     .map((a) => ({ a, last: ctx.feedback[a.id]?.at(-1) }))
     .filter(({ last }) => !mine || (last?.assignee === ctx.username && last?.verdict === 'submitted'))

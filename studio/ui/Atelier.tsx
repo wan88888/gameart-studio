@@ -1,3 +1,5 @@
+import { Editor, type Form as DraftForm } from './Drafts'
+import { Preflight, useUpload, useDimensions, mapIssue, friendly } from './Preflight'
 import { useEffect, useRef, useState } from 'react'
 import {
   Box,
@@ -13,18 +15,7 @@ import {
   Film,
   Undo2,
 } from 'lucide-react'
-import {
-  type Context,
-  type Asset,
-  dataURL,
-  source,
-  file,
-  request,
-  Upload,
-  Gallery,
-  Dialog,
-  clock,
-} from './core'
+import { type Context, type Asset, file, request, Upload, Gallery, Dialog, clock } from './core'
 import { Bundle, type Catalog } from './Production'
 import './atelier.css'
 
@@ -273,8 +264,60 @@ function Terrain({ url, grid, change }: { url: string; grid: string; change: (va
   )
 }
 
+const related: Record<string, Tool[]> = {
+  character: ['directions'],
+  animation: ['paint', 'walk', 'refine'],
+  item: ['turn', 'props'],
+  scene: ['styles', 'side', 'world'],
+  effect: ['effects'],
+  process: ['matte', 'edit'],
+}
+export const workshopTitle = (id: string) => tools.find((t) => t[0] === id)?.[1]
+export function WorkshopLinks({
+  blocked,
+  ctx,
+  page,
+  image,
+  name,
+  prompt,
+  fps,
+}: {
+  ctx: Context
+  page: string
+  blocked?: boolean
+  image: string
+  name: string
+  prompt?: string
+  fps?: number
+}) {
+  if (!related[page]) return null
+  return (
+    <div className="workshop-links row wrap">
+      <small>精灵工坊</small>
+      {related[page].map((id) => {
+        const [, title, , Icon, hint] = tools.find((t) => t[0] === id)!
+        const carry = id !== 'refine' && (image || name || prompt)
+        return (
+          <button
+            key={id}
+            disabled={blocked && id !== 'refine'}
+            className="link"
+            title={hint}
+            onClick={() =>
+              ctx.launch('atelier', carry ? { mode: id, name, prompt, image, fps } : { mode: id })
+            }
+          >
+            <Icon />
+            {title}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 export function Atelier({ ctx }: { ctx: Context }) {
-  const [tool, choose] = useState<Tool>(tools.find(([t]) => t === ctx.draft?.mode)?.[0] || 'directions')
+  const tool = tools.find(([t]) => t === ctx.draft?.mode)?.[0] || 'directions'
   return (
     <>
       <div className="page-head">
@@ -289,60 +332,71 @@ export function Atelier({ ctx }: { ctx: Context }) {
             key={id}
             aria-pressed={tool === id}
             className={'btn ' + (tool === id ? 'selected' : '')}
-            onClick={() => choose(id)}
+            onClick={() => {
+              if (id !== tool) ctx.launch('atelier', { mode: id })
+            }}
           >
             <Icon />
             {title}
           </button>
         ))}
       </div>
-      <Order key={tool} ctx={ctx} tool={tool} />
+      <Editor key={tool} page="atelier" tool={tool} ctx={ctx}>
+        {(context, form) => (
+          <>
+            {form.controls}
+            <Order ctx={context} tool={tool} editor={form} />
+          </>
+        )}
+      </Editor>
     </>
   )
 }
 
-function Order({ ctx, tool }: { ctx: Context; tool: Tool }) {
+function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftForm }) {
+  const { field, pro } = editor
   const [, title, kind, , hint] = tools.find(([id]) => id === tool)!
   const draft = ctx.draft?.mode === tool ? ctx.draft : undefined
-  const [name, setName] = useState(draft?.name || ''),
-    [prompt, write] = useState(
+  const [name, setName] = field('name', draft?.name || ''),
+    [prompt, write] = field(
+      'prompt',
       draft?.prompt || (tool === 'paint' ? '侧面行走，手臂自然交替摆动，保持原角色服饰。' : ''),
     )
-  const [url, setURL] = useState(''),
+  const [url, setURL] = field('url', draft?.image?.startsWith('data:') ? draft.image : ''),
     [picker, pick] = useState(false),
     [busy, lock] = useState(false),
     [error, warn] = useState(''),
     [connected, connect] = useState(false)
-  const [color, tint] = useState('#3387bb'),
-    [mirror, reflect] = useState(true),
-    [form, shape] = useState('chest'),
-    [angles, spin] = useState(16)
-  const [rows, setRows] = useState(2),
-    [cols, setCols] = useState(3),
-    [labels, list] = useState(''),
-    [fps, speed] = useState(10)
-  const [pixels, pixelate] = useState(true),
-    [height, resize] = useState(64),
-    [colors, limit] = useState(40),
-    [key, bg] = useState('auto')
-  const [ramp, setRamp] = useState(''),
-    [unpremultiply, correct] = useState(false)
-  const [tween, between] = useState(false),
-    [fix, mend] = useState(''),
-    [frame, select] = useState(1),
-    [loop, cycle] = useState(true),
-    [keys, setKeys] = useState(poses)
-  const [foreground, describe] = useState(''),
-    [shines, emit] = useState('')
-  const [view, face] = useState('above'),
-    [styles, compare] = useState(manners),
-    [dots, change] = useState<Dot[]>([])
-  const [grip, grasp] = useState(''),
-    [box, mark] = useState<number[]>([]),
-    [hands, retouch] = useState(false)
-  const [terrain, draw] = useState('.'.repeat(37) + 's' + '.'.repeat(19) + 'e' + '.'.repeat(38))
-  const [ai, paint] = useState(false),
-    [prior, usePrior] = useState(draft?.reference || '')
+  const [color, tint] = field('color', '#3387bb'),
+    [mirror, reflect] = field('mirror', true),
+    [form, shape] = field('form', 'chest'),
+    [angles, spin] = field('angles', 16)
+  const [rows, setRows] = field('rows', tool === 'effects' ? draft?.rows || 2 : 2),
+    [cols, setCols] = field('cols', tool === 'effects' ? draft?.cols || 3 : 3),
+    [labels, list] = field('labels', ''),
+    [fps, speed] = field('fps', Math.min(24, Math.max(4, draft?.fps || 10)))
+  const [pixels, pixelate] = field('pixels', true),
+    [height, resize] = field('height', 64),
+    [colors, limit] = field('colors', 40),
+    [key, bg] = field('key', 'auto')
+  const [ramp, setRamp] = field('ramp', ''),
+    [unpremultiply, correct] = field('unpremultiply', false)
+  const [tween, between] = field('tween', false),
+    [fix, mend] = field('fix', ''),
+    [frame, select] = field('frame', 1),
+    [loop, cycle] = field('loop', true),
+    [keys, setKeys] = field('keys', poses)
+  const [foreground, describe] = field('foreground', ''),
+    [shines, emit] = field('shines', '')
+  const [view, face] = field('view', 'above'),
+    [styles, compare] = field('styles', manners),
+    [dots, change] = field<Dot[]>('dots', [])
+  const [grip, grasp] = field('grip', ''),
+    [box, mark] = field<number[]>('box', []),
+    [hands, retouch] = field('hands', false)
+  const [terrain, draw] = field('terrain', '.'.repeat(37) + 's' + '.'.repeat(19) + 'e' + '.'.repeat(38))
+  const [ai, paint] = field('ai', !!(draft?.image || draft?.prompt)),
+    [prior, usePrior] = field('prior', draft?.reference || '')
   const choices = ctx.jobs.filter(
     (j) =>
       j.status === 'done' &&
@@ -387,21 +441,82 @@ function Order({ ctx, tool }: { ctx: Context; tool: Tool }) {
       .then((c) => connect(c.models.some((m) => m.id === 'codex-image_gen' && m.enabled)))
       .catch((e) => warn(e.message))
   }, [])
-  async function upload(file: File | Asset) {
-    try {
-      const data = file instanceof File ? await dataURL(file) : await source(file)
-      if (!/^data:image\/(png|jpeg|webp);base64,/.test(data)) throw Error('请使用 PNG、JPG 或 WebP 图片')
+  const picture = useUpload()
+  useEffect(() => {
+    if (!draft?.image || draft.image.startsWith('data:') || editor.has('url')) return
+    void upload(ctx.assets.find((x) => x.id === draft.image))
+  }, [])
+  function upload(file?: File | Asset) {
+    return picture.read(file, (data) => {
       setURL(data)
       change([])
       mark([])
       retouch(false)
       warn('')
       pick(false)
-    } catch (e) {
-      warn((e as Error).message)
-    }
+    })
   }
+  const dims = useDimensions(canUpload ? url : '')
+  function check(): string {
+    if (ctx.role === 'viewer') return '当前账号仅可查看，请联系管理员开通编辑权限。'
+    if (needsPrior && !previous)
+      return '请先制作' + (tool === 'world' ? '八方向角色' : '精绘动作') + '，或重新选择有效的源任务。'
+    if (canUpload && picture.issue) return picture.issue
+    if (required && !url) return tool === 'world' ? '请上传地图底图。' : '请上传源图片，或从素材库选择。'
+    if (dims.error) return dims.error
+    const { width: w, height: h } = dims
+    if (tool === 'edit' && Math.max(w, h) > 512)
+      return '图片为 ' + w + ' × ' + h + '，请在图片后处理中缩小至 512 × 512 以内。'
+    if (tool === 'edit' && !dots.length) return '请在画布上点选需要修补的像素。'
+    if (tool === 'walk' && (w % 2 || Math.max(w, h) > 1024))
+      return '请上传两格等宽图片，宽度必须为偶数且最长边不超过 1024 像素。'
+    if (tool === 'matte' && Math.max(w, h) > 4096) return '请先将原图缩小至最长边 4096 像素以内。'
+    if (tool === 'world') return mapIssue(terrain, 12)
+    if (
+      ['effects', 'props'].includes(tool) &&
+      [rows, cols].some((n) => !Number.isInteger(n) || n < 1 || n > 6)
+    )
+      return '行数和列数均需填写 1 至 6 的整数。'
+    if (tool === 'effects') {
+      if (w * h > 4194304 || w % cols || h % rows || rows * cols < 2)
+        return '当前图片 ' + w + ' × ' + h + '，请设置能整除宽高的网格，至少两帧，最大 4194304 像素。'
+      if (ramp.trim() && !/^#?[a-f0-9]{6}(\s*,\s*#?[a-f0-9]{6}){1,15}$/i.test(ramp.trim()))
+        return '请填写 2 至 16 个六位色值，用英文逗号分隔。'
+    }
+    if (tool === 'props' && lines(labels).length && lines(labels).length !== rows * cols)
+      return (
+        '网格共 ' + rows * cols + ' 格，已填 ' + lines(labels).length + ' 个名称，请每格填写一个或全部留空。'
+      )
+    if (
+      ['paint', 'matte'].includes(tool) &&
+      pixels &&
+      (!Number.isInteger(height) || height < 24 || height > 128)
+    )
+      return '角色高度应为 24 至 128 的整数，请在专业模式调整。'
+    if (tool === 'paint') {
+      if (!prompt.trim() || lines(keys).length !== 6)
+        return '请填写动作描述和 6 个关键姿势，当前 ' + lines(keys).length + ' 个。'
+      if (hands && (!grip.trim() || !box.length)) return '请框选手部并描述手部姿势。'
+    }
+    if (tool === 'side' && !foreground.trim()) return '请填写突出墙面的部件，例如店铺招牌。'
+    if (tool === 'styles') {
+      const list = lines(styles)
+      if ([...prompt.trim()].length < 24) return '场景描述还差 ' + (24 - [...prompt.trim()].length) + ' 字。'
+      if (list.length < 3 || list.length > 6 || new Set(list).size !== list.length)
+        return '请提供 3 至 6 种不同的风格，每行一种。'
+      const i = list.findIndex((s) => [...s].length < 24)
+      if (i >= 0) return '第 ' + (i + 1) + ' 条风格说明还差 ' + (24 - [...list[i]].length) + ' 字。'
+    }
+    const long = lines(
+      tool === 'styles' ? styles : tool === 'props' ? labels : tool === 'paint' ? keys : '',
+    ).findIndex((s) => [...s].length > 180)
+    if (long >= 0) return '第 ' + (long + 1) + ' 条内容超过 180 字，请缩短。'
+    if (codex && !connected) return '请在服务端使用 ChatGPT 登录 Codex 后重新检测。'
+    return ''
+  }
+  const issue = check()
   async function submit() {
+    if (busy || issue) return
     lock(true)
     warn('')
     try {
@@ -428,7 +543,7 @@ function Order({ ctx, tool }: { ctx: Context; tool: Tool }) {
         edit: { dots },
       }
       const recipe = { tool, codex, ...settings[tool], source: needsPrior ? previous?.id : '' }
-      await request('generate', {
+      const { ids } = await request<{ ids: string[] }>('generate', {
         items: [
           {
             mode: 'atelier',
@@ -444,17 +559,18 @@ function Order({ ctx, tool }: { ctx: Context; tool: Tool }) {
         ],
         reference: canUpload ? url : '',
       })
+      await editor.finish(ids, { prior: previous?.id || '' })
       await ctx.refresh()
       ctx.notify(title + '已加入任务队列')
     } catch (e) {
-      warn((e as Error).message)
+      warn(friendly(e))
     } finally {
       lock(false)
     }
   }
   return (
     <div className="split forge-order">
-      <div className="panel stack">
+      <div className="panel stack" onChange={() => warn('')}>
         <div>
           <h2>
             {title}
@@ -508,10 +624,11 @@ function Order({ ctx, tool }: { ctx: Context; tool: Tool }) {
               pick={(files) => upload(files[0])}
               preview={url}
             />
-            {url && (
+            {(url || picture.issue) && (
               <button
                 className="link"
                 onClick={() => {
+                  picture.cancel()
                   setURL('')
                   change([])
                   retouch(false)
@@ -530,6 +647,7 @@ function Order({ ctx, tool }: { ctx: Context; tool: Tool }) {
             <label>
               突出墙面的部件
               <input
+                maxLength={250}
                 value={foreground}
                 onChange={(e) => describe(e.target.value)}
                 placeholder="例如，店铺招牌和窗台"
@@ -538,6 +656,7 @@ function Order({ ctx, tool }: { ctx: Context; tool: Tool }) {
             <label>
               自发光区域（留空只生成深度图）
               <input
+                maxLength={250}
                 value={shines}
                 onChange={(e) => emit(e.target.value)}
                 placeholder="例如，窗内的灯和街边灯笼"
@@ -646,6 +765,7 @@ function Order({ ctx, tool }: { ctx: Context; tool: Tool }) {
               局部修复说明
               <textarea
                 placeholder="例如，修复右手与剑柄的连接。留空则不修复。"
+                maxLength={300}
                 value={fix}
                 onChange={(e) => mend(e.target.value)}
               />
@@ -689,6 +809,7 @@ function Order({ ctx, tool }: { ctx: Context; tool: Tool }) {
                 <label>
                   目标色板（可选，2 至 16 色，用英文逗号分隔）
                   <input
+                    maxLength={150}
                     value={ramp}
                     placeholder="#3f1840,#ce3045,#ffbd35,#fff7b2"
                     onChange={(e) => setRamp(e.target.value)}
@@ -739,7 +860,7 @@ function Order({ ctx, tool }: { ctx: Context; tool: Tool }) {
                 <option value="blue">蓝色</option>
               </select>
             </label>
-            {pixels && tool !== 'side' && (
+            {pro && pixels && tool !== 'side' && (
               <label className="grow">
                 角色高度（px）
                 <input
@@ -753,7 +874,7 @@ function Order({ ctx, tool }: { ctx: Context; tool: Tool }) {
             )}
           </div>
         )}
-        {pixels && ['paint', 'props', 'matte'].includes(tool) && (
+        {pro && pixels && ['paint', 'props', 'matte'].includes(tool) && (
           <label>
             色板上限 · {colors} 色
             <input
@@ -766,7 +887,7 @@ function Order({ ctx, tool }: { ctx: Context; tool: Tool }) {
             />
           </label>
         )}
-        {playback && (
+        {pro && playback && (
           <label>
             预览帧率 · {fps} FPS
             <input type="range" min="4" max="24" value={fps} onChange={(e) => speed(+e.target.value)} />
@@ -776,26 +897,18 @@ function Order({ ctx, tool }: { ctx: Context; tool: Tool }) {
           {codex
             ? '本次最多调用 Codex ' + requests + ' 次，失败时不会切换至付费模型。'
             : '在本机处理，不调用生成模型。'}
-          {codex && !connected ? '请先在服务端登录 Codex。' : ''}
         </small>
-        {error && (
-          <small role="alert" className="error">
-            {error}
-          </small>
+        <Preflight
+          issue={issue}
+          error={error}
+          output={title + ' · ' + (playback ? fps + ' FPS · ' : '') + '图片与资源包'}
+        />
+        {codex && !connected && (
+          <button className="link" onClick={() => ctx.go('models')}>
+            检查模型
+          </button>
         )}
-        <button
-          className="btn primary"
-          onClick={submit}
-          disabled={
-            busy ||
-            ctx.role === 'viewer' ||
-            (codex && !connected) ||
-            (required && !url) ||
-            (needsPrior && !previous) ||
-            (tool === 'edit' && !dots.length) ||
-            (hands && (!grip.trim() || !box.length))
-          }
-        >
+        <button className="btn primary" onClick={submit} disabled={busy || !!issue}>
           {ctx.role === 'viewer'
             ? '仅可查看'
             : busy

@@ -365,3 +365,178 @@ test('精灵工坊 · 八方向动画直接带入地图试玩', async ({ page })
   await preview.keyboard.up('ArrowRight')
   await preview.close()
 })
+
+test('草稿随用户、项目和工具隔离，切换页面与刷新保留上传和参数', async ({ page }) => {
+  await page.goto('/#character')
+  await expect(page.getByLabel('输出尺寸')).toHaveCount(0)
+  await page.getByRole('button', { name: '专业模式', exact: true }).click()
+  await page.getByLabel('输出尺寸').selectOption('1024x1536')
+  await page.getByLabel('素材名称').fill('蓝色骑士')
+  await page.locator('textarea').fill('带披风的像素骑士')
+  await page.locator('main input[type=file]').setInputFiles('studio/public/art/character.webp')
+  await expect(page.locator('.upload img')).toBeVisible()
+  await page.locator('main').getByText('模型管理').click()
+  await page.getByText('返回创作').click()
+  await expect(page.locator('textarea')).toHaveValue('带披风的像素骑士')
+  await page.reload()
+  await expect(page.getByLabel('输出尺寸')).toHaveValue('1024x1536')
+  await expect(page.locator('.upload img')).toBeVisible()
+  await page.locator('nav').getByText('工作台').click()
+  await page.getByLabel('复制草稿').click()
+  await expect(page.locator('.draft-name')).toHaveCount(2)
+  await page.locator('.draft-name').filter({ hasText: '副本' }).click()
+  await expect(page.getByLabel('素材名称')).toHaveValue('蓝色骑士 副本')
+  await page.getByText('另存为提示词模板').click()
+  await expect(page.getByLabel('提示词内容')).toHaveValue('带披风的像素骑士')
+  await page.locator('nav').getByText('工作台').click()
+  page.once('dialog', (d) => d.accept())
+  await page.getByLabel('删除草稿').first().click()
+  await expect(page.locator('.draft-name')).toHaveCount(1)
+  await page.route('**/api/me', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ json: { ...(await response.json()), id: 'other-account' } })
+  })
+  await page.reload()
+  await expect(page.locator('.creator')).toHaveCount(6)
+  await expect(page.locator('.draft-name')).toHaveCount(0)
+  await page.unroute('**/api/me')
+  await page.route('**/api/state?project=another', async (route) => {
+    await route.fulfill({ response: await route.fetch({ url: 'http://127.0.0.1:18765/api/state' }) })
+  })
+  await page.evaluate(() => sessionStorage.setItem('studio-project', 'another'))
+  await page.goto('/#character')
+  await page.reload()
+  await expect(page.locator('textarea')).toHaveValue('')
+  await expect(page.getByText('简单模式')).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('从素材库进入动画与精绘，保留角色图，切换工坊工具可恢复', async ({ page }) => {
+  await page.goto('/#library')
+  await page.getByLabel('搜索素材').fill('森林游侠')
+  await page.locator('.cover').first().click()
+  await page.locator('dialog').getByText('生成动画', { exact: true }).click()
+  await expect(page.getByLabel('素材名称')).toHaveValue('森林游侠')
+  const original = await page.locator('.upload img').getAttribute('src')
+  expect(original).toMatch(/^data:image/)
+  await page.locator('textarea').fill('侧身疾跑')
+  await page.locator('main').getByText('精绘动作', { exact: true }).click()
+  await expect(page).toHaveURL(/#atelier\/paint$/)
+  await expect(page.locator('.upload img')).toHaveAttribute('src', original!)
+  await expect(page.getByLabel('动作描述')).toHaveValue('侧身疾跑')
+  await page.getByLabel('六个关键姿势').fill('落地\n起跳')
+  await expect(page.locator('.preflight')).toContainText('当前 2 个')
+  await expect(page.getByRole('button', { name: '用 Codex 生成' })).toBeDisabled()
+  await page.locator('.forge-tools').getByText('旋转道具').click()
+  await page.getByLabel('造型').selectOption('tower')
+  await page.reload()
+  await expect(page.getByLabel('造型')).toHaveValue('tower')
+  await page.locator('.forge-tools').getByText('精绘动作').click()
+  await expect(page.getByLabel('六个关键姿势')).toHaveValue('落地\n起跳')
+  await expect(page.locator('.upload img')).toHaveAttribute('src', original!)
+})
+
+test('生成前校验网格、描述、风格及地图连通性，不提交无效请求', async ({ page }) => {
+  const posts: string[] = []
+  await page.route('**/api/generate', (r) => {
+    posts.push(r.request().url())
+    return r.abort()
+  })
+  await page.goto('/#item')
+  await page.getByText('道具套图', { exact: true }).click()
+  await page.getByText('Codex 绘制').click()
+  await page.getByLabel('道具名称').fill('宝箱\n药水')
+  await expect(page.locator('.preflight')).toContainText('网格共 6 格，已填 2 个')
+  await page.locator('.forge-tools').getByText('场景风格探索').click()
+  await page.getByLabel('场景描述').fill('雪山')
+  await expect(page.locator('.preflight')).toContainText('还差 22 字')
+  await page.getByLabel('场景描述').fill('雪山古堡外的山谷，点缀着石砌的低矮村庄和橙黄色的路灯。')
+  await page.locator('textarea').last().fill('冰川\n熔岩\n森林')
+  await expect(page.locator('.preflight')).toContainText('第 1 条')
+  await page.locator('nav').getByText('场景生成').click()
+  await page.getByLabel('场景类型').selectOption('俯视地图')
+  await page.getByText('填入示例').click()
+  for (const i of [168 + 1, 192, 194, 216 + 1]) await page.locator('.board button').nth(i).click()
+  await expect(page.locator('.preflight')).toContainText('没有通路')
+  await expect(page.getByText('开始生成', { exact: true })).toBeDisabled()
+  expect(posts).toHaveLength(0)
+})
+
+test('工作台动态、模板、失败保留输入与成功清理草稿', async ({ page }) => {
+  await page.goto('/')
+  await page.locator('.desk-tasks').getByText('失败任务').click()
+  await expect(page.locator('.chips .selected')).toHaveText('失败')
+  await page.locator('nav').getByText('工作台').click()
+  await page.getByText('像素 RPG', { exact: true }).click()
+  await expect(page.locator('textarea')).toHaveValue(/森林/)
+  await page.route('**/api/generate', (route) =>
+    route.fulfill({ status: 400, json: { error: '需要调整描述' } }),
+  )
+  await page.locator('.order-summary button.primary').click()
+  await expect(page.locator('.preflight')).toContainText('需要调整描述')
+  await page.reload()
+  await expect(page.locator('textarea')).toHaveValue(/森林/)
+  await page.route('**/api/generate', (route) => route.fulfill({ json: { ids: [] } }))
+  await page.locator('.order-summary button.primary').click()
+  await expect(page).toHaveURL(/#queue$/)
+  await page.locator('nav').getByText('批量生成').click()
+  await expect(page.locator('textarea')).toHaveValue('')
+})
+
+test('异步任务失败后可带原图与参数修改，不自动重发请求', async ({ page }) => {
+  const id = 'ux-local-failed'
+  let posts = 0
+  await page.route('**/api/state', async (r) => {
+    const response = await r.fetch()
+    const state = await response.json()
+    if (posts)
+      state.jobs.unshift({
+        id,
+        status: 'failed',
+        kind: 'character',
+        name: '试做任务',
+        created: Date.now(),
+        error: '无法完成任务',
+      })
+    await r.fulfill({ json: state })
+  })
+  await page.route('**/api/generate', async (r) => {
+    posts++
+    await r.fulfill({ json: { ids: [id] } })
+  })
+  await page.goto('/#character')
+  await page.locator('textarea').fill('小鹿骑士')
+  await page.getByLabel('角色视角').selectOption('侧面全身')
+  await page.locator('main input[type=file]').setInputFiles('studio/public/art/character.webp')
+  await expect(page.locator('.upload img')).toBeVisible()
+  await page.getByText('开始生成', { exact: true }).click()
+  await page.getByText('修改后重试', { exact: true }).click()
+  await expect(page.locator('textarea')).toHaveValue('小鹿骑士')
+  await expect(page.locator('.upload img')).toBeVisible()
+  await expect(page.getByLabel('角色视角')).toHaveValue('侧面全身')
+  expect(posts).toBe(1)
+})
+
+test('慢速素材读取时禁止提交，迟到的旧图不会覆盖新上传', async ({ page }) => {
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/api/file/*.png', async (r) => {
+    const response = await r.fetch()
+    await held
+    await r.fulfill({ response })
+  })
+  await page.goto('/#character')
+  await page.getByText('填入示例').click()
+  await page.getByText('从素材库选择').click()
+  await page.locator('dialog .cover').first().click()
+  await expect(page.locator('.preflight')).toContainText('正在读取文件')
+  await expect(page.getByText('开始生成', { exact: true })).toBeDisabled()
+  await page.locator('main input[type=file]').setInputFiles('studio/public/art/character.webp')
+  await expect(page.locator('.upload img')).toHaveAttribute('src', /^data:image\/webp/)
+  const oldResponse = page.waitForResponse((r) => r.url().includes('/api/file/') && r.url().endsWith('.png'))
+  release()
+  await oldResponse
+  await expect(page.getByText('开始生成', { exact: true })).toBeEnabled()
+  await expect(page.locator('.upload img')).toHaveAttribute('src', /^data:image\/webp/)
+})

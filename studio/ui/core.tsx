@@ -178,6 +178,7 @@ export type Job = {
 export type Context = ProductionData & {
   draft?: Draft
   username: string
+  userId: string
   launch: (page: string, draft: Draft) => void
   role: 'admin' | 'editor' | 'viewer'
   assets: Asset[]
@@ -230,7 +231,9 @@ export function dataURL(blob: Blob): Promise<string> {
   })
 }
 export async function source(a: Asset) {
-  return dataURL(await (await fetch(file(a))).blob())
+  const response = await fetch(file(a))
+  if (!response.ok) throw Error('无法读取该素材，请检查权限或重新选择。')
+  return dataURL(await response.blob())
 }
 export function download(href: string, name: string) {
   const a = document.createElement('a')
@@ -394,84 +397,11 @@ export function Creators({ go }: { go: Context['go'] }) {
     </div>
   )
 }
-export function Home({ ctx, create }: { ctx: Context; create: () => void }) {
-  return (
-    <>
-      <div className="hero">
-        <h1>AI 游戏美术工作台</h1>
-        <p>从角色到场景，一站式创作你的游戏素材</p>
-        <div className="row">
-          <button className="btn primary" onClick={create}>
-            <WandSparkles />
-            开始创作
-          </button>
-          <button className="btn" onClick={() => ctx.go('batch')}>
-            <Layers />
-            批量生成
-          </button>
-        </div>
-      </div>
-      <section>
-        <h2>
-          <Sparkles />
-          AI 创作
-        </h2>
-        <Creators go={ctx.go} />
-      </section>
-      <section>
-        <h2>
-          <Grid3X3 />
-          常用工具
-        </h2>
-        <div className="tools">
-          {tools.map((t) => (
-            <button key={t.id} onClick={() => ctx.go(t.id)}>
-              <i style={{ background: t.color, color: t.ink }}>
-                <t.icon />
-              </i>
-              <span>
-                <strong>{t.label}</strong>
-                <small>{t.desc}</small>
-              </span>
-              <ChevronRight />
-            </button>
-          ))}
-        </div>
-      </section>
-      <section>
-        <h2>
-          <Workflow />
-          团队生产
-        </h2>
-        <div className="production-shortcuts">
-          {productionPages.map((p) => (
-            <button key={p.id} onClick={() => ctx.go(p.id)}>
-              <p.icon />
-              {p.label}
-            </button>
-          ))}
-        </div>
-      </section>
-      <section>
-        <div className="row between">
-          <h2>
-            <FolderOpen />
-            最近素材
-          </h2>
-          <button className="link" onClick={() => ctx.go('library')}>
-            查看全部 <ChevronRight />
-          </button>
-        </div>
-        <Gallery ctx={ctx} items={latest(ctx.assets).slice(0, 5)} />
-      </section>
-    </>
-  )
-}
 export function DownloadButton({ href, name }: { href: string; name: string }) {
   return (
     <button className="btn" onClick={() => download(href, name)}>
       <Download />
-      下载 PNG
+      下载 {name.split('.').pop()?.toUpperCase()}
     </button>
   )
 }

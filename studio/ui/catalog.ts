@@ -59,6 +59,13 @@ export type Feedback = {
 }
 export type Options = Partial<Record<Category, string>>
 export type Draft = {
+  resume?: string
+  image?: string
+  fps?: number
+  rows?: number
+  cols?: number
+  filter?: string
+  from?: string
   templates?: Options
   prompt?: string
   name?: string

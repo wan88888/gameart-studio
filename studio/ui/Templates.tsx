@@ -43,6 +43,11 @@ export function PresetFields({
             {labels[k]}
             <select value={value[k] || ''} onChange={(e) => change({ ...value, [k]: e.target.value })}>
               <option value="">不使用</option>
+              {value[k] && !ctx.presets.some((p) => p.id === value[k]) && (
+                <option disabled value={value[k]}>
+                  模板已移除，请重新选择
+                </option>
+              )}
               {ctx.presets
                 .filter((p) => p.kind === k)
                 .map((p) => (
@@ -220,7 +225,12 @@ function Flow({ form: f, set }: { form: Recipe; set: (v: Partial<Recipe>) => voi
   )
 }
 export function Templates({ ctx, flow }: { ctx: Context; flow: boolean }) {
-  const [f, edit] = useState(blank(flow ? 'flow' : 'style'))
+  const [f, edit] = useState(() => {
+    const d = ctx.draft
+    if (!flow && (d?.mode === 'profile' || d?.mode === 'prompt'))
+      return { ...blank(d.mode), name: d.name || '', text: d.prompt || '', reference: d.reference || '' }
+    return blank(flow ? 'flow' : 'style')
+  })
   const [busy, lock] = useState(false)
   const [source, pick] = useState('')
   const [color, paint] = useState('#f48644')

@@ -1,3 +1,5 @@
+import type { Form } from './Drafts'
+import { WorkshopLinks } from './Atelier'
 import { SpritePreview } from './SpritePreview'
 import { useEffect, useState } from 'react'
 import {
@@ -29,28 +31,29 @@ import {
 
 type Result = Omit<Grid, 'fps'> & { source: string }
 const blank: Result = { source: '', cols: 1, rows: 1, count: 1 }
-export function Tools({ ctx, page }: { ctx: Context; page: string }) {
+export function Tools({ ctx, page, form }: { ctx: Context; page: string; form: Form }) {
+  const { field } = form
   const process = page === 'process',
     preview = page === 'preview'
-  const [merge, setMerge] = useState(false)
-  const [result, setResult] = useState<Result>(blank)
-  const [original, setOriginal] = useState('')
-  const [parts, setParts] = useState<string[]>([])
-  const [name, setName] = useState('')
-  const [origin, setOrigin] = useState<Asset>()
+  const [merge, setMerge] = field('merge', false)
+  const [result, setResult] = field<Result>('result', blank)
+  const [original, setOriginal] = field('original', '')
+  const [parts, setParts] = field<string[]>('parts', [])
+  const [name, setName] = field('name', '')
+  const [origin, setOrigin] = field<Asset | undefined>('origin', undefined)
   const [picker, setPicker] = useState(false)
-  const [scale, setScale] = useState(100)
-  const [tolerance, setTolerance] = useState(32)
-  const [cutout, setCutout] = useState(true)
-  const [trim, setTrim] = useState(true)
-  const [unpremultiply, correctAlpha] = useState(false)
-  const [pixel, setPixel] = useState(true)
+  const [scale, setScale] = field('scale', 100)
+  const [tolerance, setTolerance] = field('tolerance', 32)
+  const [cutout, setCutout] = field('cutout', true)
+  const [trim, setTrim] = field('trim', true)
+  const [unpremultiply, correctAlpha] = field('unpremultiply', false)
+  const [pixel, setPixel] = field('pixel', true)
   const [busy, setBusy] = useState(false)
   const [frame, setFrame] = useState(0)
   const [playing, setPlaying] = useState(preview)
-  const [fps, setFps] = useState(10)
+  const [fps, setFps] = field('fps', 10)
   const [dims, setDims] = useState([0, 0])
-  const [dirty, setDirty] = useState(false)
+  const [dirty, setDirty] = field('dirty', false)
   const { rows, cols, count } = result
   const url = result.source
   const fw = Math.floor(dims[0] / cols),
@@ -81,7 +84,7 @@ export function Tools({ ctx, page }: { ctx: Context; page: string }) {
     }
   }, [url])
   useEffect(() => {
-    if (ctx.input) load(ctx.input)
+    if (ctx.input && !form.has('result')) load(ctx.input)
   }, [ctx.input])
   function load(a: Asset) {
     void run(async () => {
@@ -157,6 +160,7 @@ export function Tools({ ctx, page }: { ctx: Context; page: string }) {
         kind: version ? origin?.kind : process ? 'image' : preview ? 'animation' : 'sheet',
         family: version ? origin?.family : undefined,
       })
+      await form.finish()
       await ctx.refresh()
       ctx.notify(version ? '已保存新版本' : '已保存到素材库')
       ctx.go('library')
@@ -192,6 +196,8 @@ export function Tools({ ctx, page }: { ctx: Context; page: string }) {
           </button>
         )}
       </div>
+      {process && <WorkshopLinks ctx={ctx} page={page} image={url} name={name} />}
+      {form.controls}
       <div className="split tool-layout">
         <div className="panel stack">
           {page === 'sheet' && (

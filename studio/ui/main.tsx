@@ -1,6 +1,9 @@
 import type { Draft } from './catalog'
 import { Templates } from './Templates'
 import { Spreadsheet } from './Spreadsheet'
+import { Editor } from './Drafts'
+import { Home, remember } from './Home'
+import { NextSteps } from './NextSteps'
 import { Atelier } from './Atelier'
 import { Stage } from './Stage'
 import { ReviewDesk, AssetFeedback } from './ReviewDesk'
@@ -30,7 +33,6 @@ import {
   Creators,
   DownloadButton,
   Gallery,
-  Home,
   pages,
   productionPages,
   basic,
@@ -50,6 +52,7 @@ import { Generate, Queue } from './Generate'
 import { Tools } from './Tools'
 import './style.css'
 import './production.css'
+import './creation.css'
 import { Gate, WorkspaceDialog, type Workspace, type Actor } from './Workspace'
 import { activeProject, api } from './core'
 
@@ -145,6 +148,7 @@ function Details({ ctx, a, close }: { ctx: Context; a: Asset; close: () => void 
             </>
           )}
           {job && <Bundle ctx={ctx} job={job} />}
+          <NextSteps ctx={ctx} a={a} job={job} />
           <AssetFeedback key={a.id} ctx={ctx} asset={a} job={job} />
           {a.kind === 'scene' && (
             <button className="btn" onClick={() => ctx.go('scene', a)}>
@@ -196,10 +200,6 @@ function Details({ ctx, a, close }: { ctx: Context; a: Asset; close: () => void 
               移入回收站
             </button>
           )}
-          <button className="btn primary" onClick={() => ctx.go(a.count > 1 ? 'preview' : 'animation', a)}>
-            {a.count > 1 ? '预览动画' : '生成动画'}
-            <ChevronRight />
-          </button>
         </div>
       </div>
     </Dialog>
@@ -267,7 +267,9 @@ function Import({ ctx, close }: { ctx: Context; close: () => void }) {
   )
 }
 
-const current = () => pages.find((p) => p.id === location.hash.slice(1))?.id || 'home'
+const current = () => pages.find((p) => p.id === location.hash.slice(1).split('/')[0])?.id || 'home'
+const routeDraft = () =>
+  current() === 'atelier' && location.hash.split('/')[1] ? { mode: location.hash.split('/')[1] } : undefined
 function App({ user }: { user: Actor }) {
   const [page, setPage] = useState(current)
   const [mini, collapse] = useState(false),
@@ -276,7 +278,9 @@ function App({ user }: { user: Actor }) {
   const [modal, open] = useState('')
   const [detail, setDetail] = useState('')
   const [input, setInput] = useState<Asset>()
-  const [draft, setDraft] = useState<Draft>()
+  const [draft, setDraft] = useState<Draft | undefined>(routeDraft)
+  const [visit, renew] = useState(0)
+  const [loaded, ready] = useState(false)
   const [toast, message] = useState('')
   const [state, update] = useState<Workspace>({
     feedback: {},
@@ -301,7 +305,10 @@ function App({ user }: { user: Actor }) {
     try {
       const ticket = ++sequence.current
       const next = await request<Workspace>('state')
-      if (ticket === sequence.current) update(next)
+      if (ticket === sequence.current) {
+        update(next)
+        ready(true)
+      }
     } catch {
       notify('无法连接本地服务，请确认工作台已启动')
     }
@@ -311,7 +318,8 @@ function App({ user }: { user: Actor }) {
     const onNav = () => {
       setPage(current())
       setInput(undefined)
-      setDraft(undefined)
+      setDraft(routeDraft())
+      renew((v) => v + 1)
       open('')
       search('')
       showMenu(false)
@@ -336,6 +344,10 @@ function App({ user }: { user: Actor }) {
   useEffect(() => {
     document.querySelector('nav [aria-current="page"]')?.scrollIntoView({ block: 'nearest' })
   }, [page])
+  useEffect(
+    () => remember(user.id, page, page === 'atelier' ? draft?.mode || 'directions' : ''),
+    [page, draft, user.id],
+  )
   const assigned = state.assets.filter((a) => {
     const e = state.feedback[a.id]?.at(-1)
     return e?.assignee === user.name && e.verdict === 'submitted'
@@ -374,12 +386,14 @@ function App({ user }: { user: Actor }) {
     const id = setInterval(refresh, active ? 2500 : 20000)
     return () => clearInterval(id)
   }, [active, online])
-  function go(id: string, a?: Asset) {
-    if (page !== id) history.pushState(null, '', '#' + id)
+  function go(id: string, a?: Asset, seed?: Draft) {
+    const hash = '#' + id + (id === 'atelier' && seed?.mode ? '/' + seed.mode : '')
+    if (location.hash !== hash) history.pushState(null, '', hash)
+    renew((v) => v + 1)
     setPage(id)
     open('')
     setInput(a)
-    setDraft(undefined)
+    setDraft(seed)
     showMenu(false)
     search('')
     window.scrollTo(0, 0)
@@ -388,11 +402,9 @@ function App({ user }: { user: Actor }) {
     ...state,
     role: user.role,
     username: user.name,
+    userId: user.id,
     draft,
-    launch: (id, d) => {
-      go(id)
-      setDraft(d)
-    },
+    launch: (id, d) => go(id, undefined, d),
     go,
     notify,
     refresh,
@@ -432,8 +444,8 @@ function App({ user }: { user: Actor }) {
     <div className={'app ' + (mini ? 'mini ' : '') + (mobile ? 'mobile' : '')}>
       {mobile && <button className="scrim" aria-label="关闭侧栏" onClick={() => showMenu(false)} />}
       <aside>
-        <button className="brand" onClick={() => go('home')} title="Sprite Forge">
-          <img src="/fox.svg" alt="" /> <span>Sprite Forge</span>
+        <button className="brand" onClick={() => go('home')} title="GameArt Studio">
+          <img src="/fox.svg" alt="" /> <span>GameArt Studio</span>
         </button>
         <nav>
           {nav(basic)}
@@ -512,7 +524,7 @@ function App({ user }: { user: Actor }) {
             </button>
           </div>
         </header>
-        <main key={page}>
+        <main key={visit}>
           {page === 'home' ? (
             <Home ctx={ctx} create={() => open('create')} />
           ) : page === 'library' ? (
@@ -524,7 +536,11 @@ function App({ user }: { user: Actor }) {
           ) : page === 'spreadsheet' ? (
             <Spreadsheet ctx={ctx} />
           ) : page === 'atelier' ? (
-            <Atelier key={draft?.reference || draft?.revisionOf || draft?.mode} ctx={ctx} />
+            loaded ? (
+              <Atelier ctx={ctx} />
+            ) : (
+              <small>正在读取项目…</small>
+            )
           ) : page === 'stage' ? (
             <Stage ctx={ctx} />
           ) : page === 'review' ? (
@@ -533,10 +549,18 @@ function App({ user }: { user: Actor }) {
             <PlayMix ctx={ctx} />
           ) : page === 'models' ? (
             <Models ctx={ctx} />
-          ) : tools.some((t) => t.id === page) ? (
-            <Tools ctx={ctx} page={page} />
+          ) : loaded ? (
+            <Editor ctx={ctx} page={page}>
+              {(context, form) =>
+                tools.some((t) => t.id === page) ? (
+                  <Tools ctx={context} page={page} form={form} />
+                ) : (
+                  <Generate ctx={context} page={page} form={form} />
+                )
+              }
+            </Editor>
           ) : (
-            <Generate key={draft?.revisionOf || 'create'} ctx={ctx} page={page} />
+            <small>正在读取项目…</small>
           )}
         </main>
       </div>
@@ -560,6 +584,13 @@ function App({ user }: { user: Actor }) {
             <p>
               选择创作类型，输入描述或上传参考图。默认通过本机 ChatGPT 登录使用
               Codex。付费模型需在模型管理中配置并在每次提交时确认。可在任务队列查看进度，完成后自动保存。
+            </p>
+            <h3>
+              <BookOpen />
+              继续创作
+            </h3>
+            <p>
+              简单模式保留常用选项，专业模式可以设置模型和输出参数。看到“已保存到本机”后，可以从工作台恢复草稿。草稿含上传文件，仅保留在当前浏览器，请在共用电脑上及时删除。
             </p>
             <h3>
               <Layers />

@@ -1,0 +1,270 @@
+.app .brand {
+  font-size: 18px;
+  letter-spacing: -0.65px;
+  padding-left: 18px;
+  gap: 8px;
+}
+.desk-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(216px, 21%, 300px);
+  gap: 18px;
+}
+.desk-intro .hero:before {
+  background-size: cover;
+}
+.desk-intro .hero:after {
+  background: linear-gradient(95deg, #ffefda 2%, #ffefdbe8 31%, #ffefdbaa 40%, transparent 66%);
+}
+.desk-tasks,
+.draft-list > div,
+.guide,
+.starter-list button {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+}
+.desk-tasks {
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px 10px;
+}
+.desk-tasks h2 {
+  margin-bottom: 6px;
+  font-size: 17px;
+}
+.desk-tasks button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-height: 39px;
+  color: #575962;
+}
+.desk-tasks button + button {
+  border-top: 1px solid #f2f2f0;
+}
+.desk-tasks b {
+  margin-left: auto;
+  color: #262631;
+  font-size: 18px;
+}
+.desk-tasks svg:last-child {
+  width: 15px;
+  color: #aaa;
+}
+.desk-tasks .needs-care,
+.needs-care b,
+.desk-tasks button:hover,
+.draft-name:hover,
+.starter-list button:hover,
+.workshop-links button:hover {
+  color: var(--deep);
+}
+.guide,
+.next-steps {
+  padding: 16px;
+  background: #fff5eb;
+  margin-bottom: 12px;
+}
+.guide p {
+  margin-top: 5px;
+  color: #745342;
+}
+.next-steps {
+  border-radius: 12px;
+  margin: 0;
+}
+.next-steps .row {
+  gap: 7px;
+  margin-top: 9px;
+}
+.draft-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.draft-list > div {
+  padding: 14px;
+  gap: 5px;
+}
+.draft-list .draft-name {
+  flex: 1;
+  text-align: left;
+  min-width: 0;
+}
+.draft-name strong,
+.draft-name small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draft-name small {
+  margin-top: 5px;
+}
+.draft-list button.icon {
+  width: 30px;
+  height: 30px;
+  color: #757783;
+}
+.draft-list button.icon svg,
+.draft-actions svg {
+  width: 16px;
+}
+.starter-list,
+.mode-tabs,
+.mode-tabs button,
+.starter-list button {
+  display: flex;
+  align-items: center;
+}
+.starter-list {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.starter-list button {
+  gap: 12px;
+  border-radius: 10px;
+  padding: 11px 16px;
+  font-weight: 550;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.starter-list button svg {
+  width: 16px;
+  color: #888a93;
+}
+.recent-tools {
+  margin-bottom: 14px;
+}
+.draft-bar,
+.workshop-links {
+  margin-bottom: 16px;
+  gap: 10px 16px;
+}
+.draft-actions {
+  margin-left: auto;
+  gap: 14px;
+}
+.draft-bar small {
+  overflow-wrap: anywhere;
+}
+.mode-tabs {
+  padding: 3px;
+  border-radius: 11px;
+  background: #efefed;
+}
+.mode-tabs button {
+  font-size: 13px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  color: #63656e;
+}
+.mode-tabs button[aria-pressed='true'] {
+  color: #262733;
+  background: white;
+  font-weight: 600;
+  box-shadow: 0 1px 4px #0001;
+}
+.workshop-links button.link {
+  gap: 5px;
+}
+.workshop-links button svg {
+  width: 16px;
+  color: var(--deep);
+}
+.preflight {
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: #f8f8f7;
+  color: #484952;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.preflight div {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  align-items: flex-start;
+  line-height: 20px;
+}
+.preflight svg {
+  width: 16px;
+}
+.preflight .error {
+  color: #b83025;
+  margin-top: 8px;
+}
+.check-ready {
+  color: #157155;
+}
+.check-issue {
+  color: #93470b;
+}
+@media (max-width: 1160px) {
+  .app:not(.mini) .brand {
+    font-size: 16px;
+    padding-left: 12px;
+    gap: 6px;
+  }
+  .draft-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 950px) {
+  .desk-intro {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .desk-tasks {
+    flex-direction: row;
+    padding: 6px;
+  }
+  .desk-tasks h2,
+  .desk-tasks button svg:last-child {
+    display: none;
+  }
+  .desk-tasks button {
+    justify-content: center;
+    gap: 6px;
+  }
+  .desk-tasks button + button {
+    border: 0;
+    border-left: 1px solid var(--line);
+  }
+  .desk-tasks b {
+    margin: 0;
+    font-size: 15px;
+  }
+}
+@media (max-width: 670px) {
+  .draft-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .desk-intro .hero:after {
+    background: linear-gradient(95deg, #ffefda 1%, #ffefdbdf 33%, transparent 88%);
+  }
+  .desk-tasks button {
+    font-size: 13px;
+  }
+  .desk-tasks svg {
+    display: none;
+  }
+  .starter-list button {
+    padding: 10px;
+    justify-content: space-between;
+    flex: 1 1 44%;
+  }
+  .draft-actions {
+    margin: 0;
+  }
+  .draft-bar {
+    gap: 9px;
+  }
+  .workshop-links {
+    gap: 9px 14px;
+  }
+  .guide .grow {
+    flex-basis: 100%;
+  }
+}

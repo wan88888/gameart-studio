@@ -1,3 +1,6 @@
+import { useDrafts, type Form } from './Drafts'
+import { WorkshopLinks } from './Atelier'
+import { Preflight, useUpload, useDimensions, mapIssue, friendly } from './Preflight'
 import { PresetFields } from './Templates'
 import { styles, type Options } from './catalog'
 import { Board, Bundle, Fps, actions, defaultGrid, effects, effectNames, type Catalog } from './Production'
@@ -20,8 +23,6 @@ import {
   latest,
   Picker,
   Upload,
-  dataURL,
-  source,
   modules,
   request,
   kinds,
@@ -29,35 +30,42 @@ import {
   file,
 } from './core'
 
-export function Generate({ ctx, page }: { ctx: Context; page: string }) {
+export function Generate({ ctx, page, form }: { ctx: Context; page: string; form: Form }) {
+  const { field, pro } = form
   const batch = page === 'batch',
     animation = page === 'animation'
   const m = modules.find((x) => x.id === page) || modules[0]
   const draft = ctx.draft
-  const [options, pickOptions] = useState<Options>(draft?.templates || {})
-  const [style, setStyle] = useState(draft?.style || (animation ? '跟随参考图' : '像素风'))
+  const [options, pickOptions] = field<Options>('options', draft?.templates || {})
+  const [style, setStyle] = field('style', draft?.style || (animation ? '跟随参考图' : '像素风'))
 
   const editMap = page === 'scene' && ctx.input?.kind === 'scene'
   const oldMap = editMap ? ctx.jobs.find((j) => j.asset === ctx.input?.id) : undefined
-  const [view, setView] = useState(draft?.view || (editMap ? '俯视地图' : m.views[0]))
-  const [sceneView, setSceneView] = useState('俯视地图')
-  const [fxView, setFxView] = useState('爆炸特效')
-  const [sceneMode, setSceneMode] = useState(editMap || draft?.mode === 'map' ? 'map' : 'ai')
-  const [motionMode, setMotionMode] = useState(draft?.mode === 'video' ? 'video' : 'ai')
-  const [fxMode, setFxMode] = useState('sequence')
-  const [fps, setFps] = useState(10)
-  const [color, setColor] = useState('#fe7b38')
-  const [intensity, setIntensity] = useState(16)
+  const [view, setView] = field('view', draft?.view || (editMap ? '俯视地图' : m.views[0]))
+  const [sceneView, setSceneView] = field('sceneView', '俯视地图')
+  const [fxView, setFxView] = field('fxView', '爆炸特效')
+  const [sceneMode, setSceneMode] = field('sceneMode', editMap || draft?.mode === 'map' ? 'map' : 'ai')
+  const [motionMode, setMotionMode] = field('motionMode', draft?.mode === 'video' ? 'video' : 'ai')
   const [catalog, setCatalog] = useState<Catalog>()
-  const [imageModel, chooseImage] = useState('codex-image_gen')
-  const [videoModel, chooseVideo] = useState('sprite')
-  const [cycle, setCycle] = useState(false)
-  const [keyMode, setKey] = useState('auto')
-  const [video, setVideo] = useState('')
-  const [fileName, setFileName] = useState('')
-  const [selected, setSelected] = useState([draft?.action || '待机'])
-  const [cells, setCells] = useState(draft?.cells || oldMap?.cells || '')
-  const [layoutSize, setLayoutSize] = useState(
+  const [failure, report] = useState('')
+  const [loadError, fail] = useState('')
+  const [fxMode, setFxMode] = field(
+    'fxMode',
+    (page === 'effect' && draft?.mode) || catalog?.defaults.effects || 'sequence',
+  )
+  const [fps, setFps] = field('fps', draft?.fps || catalog?.defaults.fps || 10)
+  const [color, setColor] = field('color', '#fe7b38')
+  const [intensity, setIntensity] = field('intensity', 16)
+  const [imageModel, chooseImage] = field('imageModel', catalog?.defaults.imageModel || 'codex-image_gen')
+  const [videoModel, chooseVideo] = field('videoModel', catalog?.defaults.videoModel || 'sprite')
+  const [cycle, setCycle] = field('cycle', false)
+  const [keyMode, setKey] = field('keyMode', 'auto')
+  const [video, setVideo] = field('video', '')
+  const [fileName, setFileName] = field('fileName', '')
+  const [selected, setSelected] = field('selected', [draft?.action || '待机'])
+  const [cells, setCells] = field('cells', draft?.cells || oldMap?.cells || '')
+  const [layoutSize, setLayoutSize] = field(
+    'layoutSize',
     draft?.cells && draft.size
       ? draft.size
       : editMap && oldMap?.cells
@@ -70,45 +78,41 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
       .then((v) => {
         if (live) {
           setCatalog(v)
-          chooseImage(v.defaults.imageModel || 'codex-image_gen')
-          chooseVideo(v.defaults.videoModel || 'sprite')
-          setFps(v.defaults.fps || 10)
-          setFxMode((page === 'effect' && draft?.mode) || v.defaults.effects || 'sequence')
         }
       })
-      .catch(() => ctx.notify('无法读取模型设置，请检查工作台服务'))
+      .catch(() => fail('无法读取模型设置，请检查服务连接并刷新页面。'))
     return () => {
       live = false
     }
   }, [])
 
-  const [prompt, setPrompt] = useState(draft?.prompt || '')
-  const [name, setName] = useState(draft?.name || '')
-  const [size, setSize] = useState(
+  const [prompt, setPrompt] = field('prompt', draft?.prompt || '')
+  const [name, setName] = field('name', draft?.name || '')
+  const [size, setSize] = field(
+    'size',
     draft?.size || (page === 'scene' ? layoutSize : animation ? '1536x1024' : '1024x1024'),
   )
-  const [reference, setRef] = useState('')
-  const [referenceId, setReferenceId] = useState('')
+  const [reference, setRef] = field('reference', '')
+  const [referenceId, setReferenceId] = field('referenceId', '')
   const [picker, setPicker] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [choices, choose] = useState(['character', 'item', 'scene', 'effect', 'ui', 'animation'])
-  const [amount, setAmount] = useState(1)
-  const [details, setDetails] = useState<Record<string, string>>({})
-  async function useAsset(a: Asset) {
-    try {
-      setRef(await source(a))
-      setReferenceId(a.id)
-    } catch (e) {
-      ctx.notify((e as Error).message)
-    }
+  const [choices, choose] = field('choices', ['character', 'item', 'scene', 'effect', 'ui', 'animation'])
+  const [requested, setAmount] = field('amount', 1)
+  const [details, setDetails] = field<Record<string, string>>('details', {})
+  const picture = useUpload()
+  const movie = useUpload()
+  function useAsset(file?: Asset | File) {
+    return picture.read(file, (data) => {
+      setRef(data)
+      setReferenceId(file instanceof File ? '' : file?.id || '')
+      report('')
+    })
   }
   useEffect(() => {
+    if (form.has('reference')) return
     if (ctx.input) void useAsset(ctx.input)
-    else if (draft?.reference) {
-      const a = ctx.assets.find((x) => x.id === draft.reference)
-      if (a) void useAsset(a)
-    }
-  }, [ctx.input])
+    else if (draft?.reference) void useAsset(ctx.assets.find((x) => x.id === draft.reference))
+  }, [])
   const toggle = (id: string) =>
     choose((old) => (old.includes(id) ? old.filter((v) => v !== id) : [...old, id]))
 
@@ -122,6 +126,9 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
   const preset = ctx.presets.find((p) => p.id === options.style && !local)
   const mapSize = preset?.size || (batch ? '1536x1024' : size)
   const terrain = layoutSize === mapSize && cells ? cells : defaultGrid(mapSize)
+  const adjustable =
+    !batch && !animation && !particle && !(page === 'effect' && fxMode === 'sequence') && view !== '无缝地形'
+  const amount = adjustable ? requested : 1
   const kindsToMake = batch
     ? choices.filter((k) => k !== 'animation')
     : animation
@@ -135,7 +142,7 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
   const calls = local ? 0 : tasks.filter((t) => t.kind !== 'effect' || fxMode !== 'fx').length
   const videoCalls = !clip && has('animation') && videoModel !== 'sprite' ? selected.length : 0
   const imageCalls = calls - videoCalls
-  const unavailable = [...(imageCalls ? [imageModel] : []), ...(videoCalls ? [videoModel] : [])].some(
+  const unavailable = [...(imageCalls ? [imageModel] : []), ...(videoCalls ? [videoModel] : [])].find(
     (id) => !catalog?.models.find((m) => m.id === id)?.enabled,
   )
   const paidModels = [
@@ -145,15 +152,84 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
   const summary = [...new Set(paidModels)]
     .map((model) => model + ' × ' + paidModels.filter((p) => p === model).length)
     .join('、')
-  const submit = async () => {
-    if (clip && !video) return ctx.notify('请先上传视频')
+  const { error: imageError } = useDimensions(clip || particle ? '' : reference)
+  const overBudget = catalog?.providers.find(
+    (p) => paidModels.filter((m) => m.startsWith(p.id + '/')).length > p.remaining,
+  )
+  const model = catalog?.models.find((m) => m.id === unavailable)
+  const missingPreset = Object.entries(options).some(
+    ([k, id]) =>
+      id &&
+      (k === 'flow' || (!local && (k !== 'profile' || has('character') || has('animation')))) &&
+      !ctx.presets.some((p) => p.id === id),
+  )
+  function check(): string {
+    if (ctx.role === 'viewer') return '当前账号仅可查看，请联系项目管理员开通编辑权限。'
+    if (!catalog) return loadError || '正在读取模型设置…'
+    if (missingPreset) return '已有模板被移除，请重新选择模板或清空该项。'
+    if (clip && movie.issue) return movie.issue
+    if (!clip && !particle && picture.issue) return picture.issue
+    if (imageError) return imageError
+    if (clip && !catalog.clip) return '本机缺少 FFmpeg，请安装后再处理视频。'
+    if (clip && !video) return '请上传 MP4、MOV、WebM 或 GIF。'
+    if (has('animation') && !selected.length) return '请至少选择一个动作。'
     if (has('animation') && !clip && !reference && !options.profile && !has('character'))
-      return ctx.notify('请提供角色图或勾选同批角色')
-    if (has('animation') && !selected.length) return ctx.notify('请勾选至少一个动作')
-    if (localMap && !reference) return ctx.notify('请选择已有地图底图')
-    if (calls && !prompt.trim() && !reference && !options.profile && !options.prompt && !options.style)
-      return ctx.notify('请输入描述或上传参考图')
-    if (!count) return ctx.notify('请至少选择一种素材')
+      return '请上传角色全身图，或选择角色档案' + (batch ? '、勾选同批角色。' : '。')
+    if (!count) return '请至少选择一种素材。'
+    if (localMap && !reference) return '请上传地图底图，或从素材库选择。'
+    if (calls && !prompt.trim() && !reference && !options.prompt && !options.style) {
+      const empty = tasks.find(
+        (t) =>
+          !(t.kind === 'effect' && fxMode === 'fx') &&
+          !(options.profile && ['character', 'animation'].includes(t.kind)) &&
+          !(t.kind === 'animation' && has('character')) &&
+          !details[t.kind]?.trim(),
+      )
+      if (empty)
+        return batch ? '请填写统一主题或补充' + kinds[empty.kind] + '描述。' : '请输入描述或上传参考图。'
+    }
+    if (map) {
+      const problem = mapIssue(terrain, Number(mapSize.split('x')[0]) / 64)
+      if (problem) return problem
+    }
+    if (unavailable === 'codex-image_gen')
+      return 'Codex 尚未就绪，请在服务端使用 ChatGPT 登录，再到模型管理重新检测。'
+    if (unavailable)
+      return (
+        (model?.label || unavailable) + ' · ' + (model?.reason || '已下线') + '，请在专业模式中重新选择模型。'
+      )
+    if (overBudget) return overBudget.name + ' 仅剩 ' + overBudget.remaining + ' 次请求，请减少生成数量。'
+    if (
+      imageCalls &&
+      catalog.models.find((m) => m.id === imageModel)?.editOnly &&
+      !reference &&
+      !preset?.reference &&
+      tasks.some(
+        (t) =>
+          !(t.kind === 'effect' && fxMode !== 'ai') &&
+          t.kind !== 'animation' &&
+          !(t.kind === 'scene' && map) &&
+          !(t.kind === 'character' && options.profile),
+      )
+    )
+      return '该模型仅支持编辑，请上传参考图或在专业模式选择其他模型。'
+    return ''
+  }
+  const issue = check()
+  const output = batch
+    ? '预计创建 ' + count + ' 项任务'
+    : animation
+      ? '输出 ' + count + ' 组动作图集与动画预览'
+      : map
+        ? '输出地图、碰撞与导航资源包'
+        : particle
+          ? '输出 12 帧粒子动画'
+          : page === 'effect' && fxMode === 'sequence'
+            ? '输出 6 帧特效图集'
+            : '输出 ' + count + ' 张 PNG · ' + (view === '无缝地形' ? '1024x1024' : preset?.size || size)
+  const submit = async () => {
+    if (busy || issue) return
+    report('')
     const title = name.trim() || prompt.trim().slice(0, 14) || ctx.input?.name || fileName || view
     const items = tasks.map(({ kind, action }, i) => {
       const mode = kind === 'effect' ? fxMode : kind === 'animation' ? motionMode : localMap ? 'map' : 'ai'
@@ -215,7 +291,7 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
       return
     setBusy(true)
     try {
-      await request('generate', {
+      const { ids } = await request<{ ids: string[] }>('generate', {
         paidModels,
         items,
         reference: clip || particle ? '' : reference,
@@ -223,11 +299,12 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
         video: clip ? video : '',
         batch,
       })
+      await form.finish(ids, { imageModel, videoModel, fxMode, fps })
       await ctx.refresh()
       ctx.go('queue')
       ctx.notify(count + ' 个任务已加入队列')
     } catch (e) {
-      ctx.notify((e as Error).message)
+      report(friendly(e))
     } finally {
       setBusy(false)
     }
@@ -241,42 +318,37 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
             导入 Excel
           </button>
         )}
-        {['animation', 'scene', 'item', 'character'].includes(page) && (
-          <button
-            className="btn"
-            onClick={() =>
-              ctx.launch('atelier', {
-                mode: (
-                  { animation: 'paint', scene: 'world', item: 'turn', character: 'directions' } as Record<
-                    string,
-                    string
-                  >
-                )[page],
-              })
-            }
-          >
-            精灵工坊
-          </button>
-        )}
-        <button className="btn" onClick={() => ctx.go('models')}>
+        <button className="btn" onClick={() => ctx.launch('models', { from: page })}>
           模型管理
           <ChevronRight />
         </button>
       </div>
+      <WorkshopLinks
+        blocked={!!picture.issue || !!imageError}
+        page={page}
+        ctx={ctx}
+        image={reference}
+        name={name}
+        prompt={prompt}
+        fps={fps}
+      />
+      {form.controls}
       <div className="split">
-        <div className="panel stack">
+        <div className="panel stack" inert={busy} onChange={() => report('')}>
           {draft?.revisionOf && (
             <small className="paid-note">本次生成将保存为原素材的新版本，保留已审核的旧版。</small>
           )}
           {draft?.feedback && <small>上次审核意见 · {draft.feedback}</small>}
-          <PresetFields
-            ctx={ctx}
-            value={options}
-            change={pickOptions}
-            character={!local && (has('character') || has('animation'))}
-            local={local}
-            onPrompt={setPrompt}
-          />
+          {(pro || missingPreset || Object.values(options).some(Boolean)) && (
+            <PresetFields
+              ctx={ctx}
+              value={options}
+              change={pickOptions}
+              character={!local && (has('character') || has('animation'))}
+              local={local}
+              onPrompt={setPrompt}
+            />
+          )}
           {animation && (
             <div className="chips">
               {['AI 角色动作', '处理已有视频'].map((v, i) => (
@@ -364,6 +436,7 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
               <span className="row between">
                 {batch ? '统一主题' : animation ? '动作描述' : '创意描述'}
                 <button
+                  aria-label="填入示例"
                   className="link accent"
                   onClick={() =>
                     setPrompt(
@@ -389,23 +462,27 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
               <Upload
                 label={fileName || '上传 MP4、WebM、MOV 或 GIF'}
                 accept="video/mp4,video/webm,video/quicktime,image/gif"
-                pick={async (files) => {
-                  try {
-                    setVideo(await dataURL(files[0]))
-                    setFileName(files[0].name)
-                  } catch (e) {
-                    ctx.notify((e as Error).message)
-                  }
-                }}
+                pick={([file]) =>
+                  movie.read(
+                    file,
+                    (data) => {
+                      setVideo(data)
+                      setFileName(file.name)
+                    },
+                    true,
+                  )
+                }
               />
-              <label>
-                背景处理
-                <select value={keyMode} onChange={(e) => setKey(e.target.value)}>
-                  <option value="auto">自动检测纯色背景</option>
-                  <option value="none">保留背景</option>
-                </select>
-              </label>
-              {['待机', '行走', '奔跑'].includes(selected[0]) && (
+              {pro && (
+                <label>
+                  背景处理
+                  <select value={keyMode} onChange={(e) => setKey(e.target.value)}>
+                    <option value="auto">自动检测纯色背景</option>
+                    <option value="none">保留背景</option>
+                  </select>
+                </label>
+              )}
+              {pro && ['待机', '行走', '奔跑'].includes(selected[0]) && (
                 <label className="row">
                   <input type="checkbox" checked={cycle} onChange={(e) => setCycle(e.target.checked)} />
                   自动选取循环片段
@@ -434,22 +511,16 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
                 <Upload
                   preview={reference}
                   label={reference ? '更换图片' : '点击上传或拖入 PNG、JPG、WebP'}
-                  pick={async (files) => {
-                    try {
-                      setRef(await dataURL(files[0]))
-                      setReferenceId('')
-                    } catch (e) {
-                      ctx.notify((e as Error).message)
-                    }
-                  }}
+                  pick={([file]) => useAsset(file)}
                 />
                 {animation && (
                   <small>请使用透明或纯色背景的全身图。复杂背景可先用「角色生成」提取原画。</small>
                 )}
-                {reference && (
+                {(reference || picture.issue) && (
                   <button
                     className="link"
                     onClick={() => {
+                      picture.cancel()
                       setRef('')
                       setReferenceId('')
                     }}
@@ -512,7 +583,9 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
               )}
             </div>
           )}
-          {(has('animation') || (has('effect') && fxMode === 'sequence')) && <Fps value={fps} set={setFps} />}
+          {pro && (has('animation') || (has('effect') && fxMode === 'sequence')) && (
+            <Fps value={fps} set={setFps} />
+          )}
           <div className="fields">
             {!local && (
               <label>
@@ -562,45 +635,41 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
                 </select>
               </label>
             )}
-            {!batch &&
-              !animation &&
-              !particle &&
-              !(page === 'effect' && fxMode === 'sequence') &&
-              view !== '无缝地形' && (
-                <>
+            {pro && adjustable && (
+              <>
+                <label>
+                  输出尺寸
+                  <select
+                    disabled={!!preset?.size}
+                    value={preset?.size || size}
+                    onChange={(e) => setSize(e.target.value)}
+                  >
+                    {['1024x1024', '1536x1024', '1024x1536'].map((s) => (
+                      <option value={s} key={s}>
+                        {s.replace('x', ' × ')}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {!local && (
                   <label>
-                    输出尺寸
-                    <select
-                      disabled={!!preset?.size}
-                      value={preset?.size || size}
-                      onChange={(e) => setSize(e.target.value)}
-                    >
-                      {['1024x1024', '1536x1024', '1024x1536'].map((s) => (
-                        <option value={s} key={s}>
-                          {s.replace('x', ' × ')}
+                    生成数量
+                    <select value={amount} onChange={(e) => setAmount(Number(e.target.value))}>
+                      {[1, 2, 3, 4].map((s) => (
+                        <option key={s} value={s}>
+                          {s} 张
                         </option>
                       ))}
                     </select>
                   </label>
-                  {!local && (
-                    <label>
-                      生成数量
-                      <select value={amount} onChange={(e) => setAmount(Number(e.target.value))}>
-                        {[1, 2, 3, 4].map((s) => (
-                          <option key={s} value={s}>
-                            {s} 张
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                </>
-              )}
+                )}
+              </>
+            )}
           </div>
           {page === 'effect' && fxMode === 'sequence' && (
             <small>每次生成 6 帧特效序列，完成后可预览并下载。</small>
           )}
-          {!!imageCalls && (
+          {pro && !!imageCalls && (
             <label>
               本次图片模型
               <select value={imageModel} onChange={(e) => chooseImage(e.target.value)}>
@@ -616,7 +685,7 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
               </select>
             </label>
           )}
-          {has('animation') && !clip && (
+          {(pro || videoModel !== 'sprite') && has('animation') && !clip && (
             <label>
               本次动作生成方式
               <select value={videoModel} onChange={(e) => chooseVideo(e.target.value)}>
@@ -632,35 +701,31 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
               </select>
             </label>
           )}
-          {!!videoCalls && (
-            <small>
-              每个动作生成一个 720p 视频，按模型支持的时长选用最接近 4 秒的选项。保留无声 MP4，并提取最多 64
-              帧。
-            </small>
-          )}
-          {!!imageCalls && imageModel === 'codex-image_gen' && (
-            <small>Codex · {imageCalls} 次生图，使用本机 ChatGPT 订阅额度。</small>
-          )}
-          {!!paidModels.length && (
-            <small className="paid-note">付费请求 · {summary}。实际费用以供应商账单为准。</small>
-          )}
-          {!calls && <small>在本机处理，不调用图片或视频模型。</small>}
-          {catalog && unavailable && (
-            <small className="error">
-              当前模型不可用，请检查登录、API 配置和剩余次数，或手动选择其他模型。
-            </small>
-          )}
-          <button
-            className="btn primary"
-            disabled={busy || !catalog || unavailable || ctx.role === 'viewer'}
-            onClick={submit}
-          >
-            {busy ? <LoaderCircle className="spin" /> : <Sparkles />}
-            {batch ? '批量生成' : clip ? '处理视频' : localMap ? '构建地图资源' : '开始生成'}
-            {count > 1 ? ' · ' + count : ''}
-          </button>
         </div>
         <div className="stack">
+          <div className="panel stack compact order-summary">
+            <h2>生成确认</h2>
+            {!!videoCalls && (
+              <small>
+                每个动作生成一个 720p 视频，按模型支持的时长选用最接近 4 秒的选项。保留无声 MP4，并提取最多 64
+                帧。
+              </small>
+            )}
+            {!!imageCalls && imageModel === 'codex-image_gen' && (
+              <small>Codex · {imageCalls} 次生图，使用本机 ChatGPT 订阅额度。</small>
+            )}
+            {!!paidModels.length && (
+              <small className="paid-note">付费请求 · {summary}。实际费用以供应商账单为准。</small>
+            )}
+            {!calls && <small>在本机处理，不调用图片或视频模型。</small>}
+            {!pro && <small>切换到专业模式可调整更多参数，已选设置会保留。</small>}
+            <Preflight issue={issue} error={failure} output={output} />
+            <button className="btn primary" disabled={busy || !!issue} onClick={submit}>
+              {busy ? <LoaderCircle className="spin" /> : <Sparkles />}
+              {batch ? '批量生成' : clip ? '处理视频' : localMap ? '构建地图资源' : '开始生成'}
+              {count > 1 ? ' · ' + count : ''}
+            </button>
+          </div>
           {map && (
             <Board
               size={mapSize}
@@ -714,6 +779,7 @@ export function Generate({ ctx, page }: { ctx: Context; page: string }) {
 }
 
 const status: Record<string, string> = {
+  active: '进行中',
   queued: '排队中',
   running: '生成中',
   done: '已完成',
@@ -721,9 +787,13 @@ const status: Record<string, string> = {
   cancelled: '已取消',
 }
 export function Queue({ ctx }: { ctx: Context }) {
-  const [filter, setFilter] = useState('')
+  const { rows, resume } = useDrafts(ctx)
+  const [filter, setFilter] = useState(ctx.draft?.filter || '')
   const [busy, setBusy] = useState(false)
-  const jobs = ctx.jobs.filter((j) => !filter || j.status === filter)
+  const jobs = ctx.jobs.filter(
+    (j) =>
+      !filter || j.status === filter || (filter === 'active' && ['queued', 'running'].includes(j.status)),
+  )
   async function action(op: string, id: string) {
     const job = ctx.jobs.find((j) => j.id === id)
     const paidModels = op === 'retry' && job?.paid ? [job.model] : []
@@ -771,6 +841,7 @@ export function Queue({ ctx }: { ctx: Context }) {
         ) : (
           jobs.map((j) => {
             const asset = ctx.assets.find((a) => a.id === j.asset)
+            const saved = j.status === 'failed' && rows.find((e) => e.submitted?.includes(j.id))
             return (
               <div key={j.id} className="job row">
                 <img src={asset ? file(asset, true) : '/art/' + j.kind + '.webp'} alt="" />
@@ -800,6 +871,11 @@ export function Queue({ ctx }: { ctx: Context }) {
                   )}
                   {j.packaged ? <Bundle job={j} ctx={ctx} /> : null}
                   {j.error && <small className="error">{j.error}</small>}
+                  {saved && ctx.role !== 'viewer' && (
+                    <button className="link accent" onClick={() => resume(saved)}>
+                      {saved.submitted!.length > 1 ? '修改原批次' : '修改后重试'}
+                    </button>
+                  )}
                 </div>
                 <span className={'row ' + j.status}>
                   {j.status === 'running' ? (

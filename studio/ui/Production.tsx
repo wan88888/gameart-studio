@@ -14,6 +14,7 @@ type Model = {
   enabled: boolean
   reason: string
   notice?: string
+  editOnly?: boolean
 }
 type Provider = {
   id: string
@@ -84,6 +85,11 @@ export function Models({ ctx }: { ctx: Context }) {
     <>
       <div className="page-head">
         <h1>模型管理</h1>
+        {ctx.draft?.from && (
+          <button className="btn" onClick={() => history.back()}>
+            返回创作
+          </button>
+        )}
         <button className="btn" disabled={loading} onClick={check}>
           <RefreshCw className={loading ? 'spin' : ''} />
           重新检测
