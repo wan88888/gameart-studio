@@ -398,8 +398,13 @@ def test_encoding_statuses():
 
 def test_unsettled_ledger_reservations_are_reported(cold):
     ledger = media_ledger.Ledger(cold)
-    reservation = ledger.reserve({"jobDir": "out/a", "fingerprint": "ab" * 32, "provider": "xai", "model": "m",
-                                  "kind": "video", "route": "rest", "reservedUsd": 0.5})
+    # Diagnose an existing reservation even on machines that prohibit new paid requests.
+    reservation = "ab" * 16
+    record = {"ts": "2026-01-01T00:00:00Z", "reservationId": reservation, "status": "reserved",
+              "jobDir": "out/a", "fingerprint": "ab" * 32, "provider": "xai", "model": "m",
+              "kind": "video", "route": "rest", "reservedUsd": 0.5, "quotaCall": False}
+    ledger.path.parent.mkdir(exist_ok=True, parents=True)
+    ledger.path.write_text(json.dumps(record) + "\n", encoding="utf-8")
     ledger.commit(reservation, status="unknown")
     report = forge_doctor.diagnose(project_dir=cold, run_versions=False, console_encoding="utf-8")
     assert check(report, "media.ledger")["status"] == "WARN" and "settle" in check(report, "media.ledger")["remedy"]

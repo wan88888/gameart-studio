@@ -786,19 +786,33 @@ def test_set_flow_retake_resume_review_accept_retake_report(ss, fake, tmp_path):
     assert again.returncode == 0 and summary["reviewStatus"] == "accepted"
     assert json.loads((package / "animation.json").read_text(encoding="utf-8")) == manifest
 
+    def verified_attack_package(take):
+        # An encoder can require the higher-quality retry. Only that verified package may be indexed.
+        current = json.loads((tmp_path / "set" / "set_state.json").read_text(encoding="utf-8"))
+        stages = current["actions"]["attack"]["takes"][take - 1]["stages"]
+        verification = stages["verify"]
+        assert verification["status"] == "pass"
+        stage = "package-r2" if verification.get("retry") else "package"
+        expected = f"actions/attack/takes/t{take:02d}/{stage}"
+        assert stages[stage]["dir"] == expected
+        assert verification["report"] == f"{expected}/verify-qa.json"
+        assert (tmp_path / "set" / verification["report"]).is_file()
+        return expected
+
     # a semantic retake: the next run makes take 3 with the new clause and keeps every earlier fix
+    previous = verified_attack_package(2)
     result, summary = cli("retake", "--plan", plan_path, "--action", "attack", "--fix", "weapon-shape")
     assert result.returncode == 0 and summary["round"] == 2 and summary["fixes"] == ["weapon-shape"]
     attack = index_action(tmp_path / "set", "attack")   # the take 2 package no longer stands for attack
     assert attack["package"] is None and attack["reviewStatus"] is None
-    assert attack["previousPackage"] == "actions/attack/takes/t02/package"
+    assert attack["previousPackage"] == previous
     result, summary = cli("run", "--plan", plan_path, "--stagger", 0, env=env)
     assert result.returncode == 0, result.stderr
+    latest = verified_attack_package(3)
     assert summary["actions"]["attack"] == {"status": "done", "takes": 3, "chosen": 3, "accepted": False,
-                                            "package": "actions/attack/takes/t03/package", "message": None}
+                                            "package": latest, "message": None}
     attack = index_action(tmp_path / "set", "attack")
-    assert (attack["package"], attack["packageTake"], attack["previousPackage"]) == (
-        "actions/attack/takes/t03/package", 3, None)
+    assert (attack["package"], attack["packageTake"], attack["previousPackage"]) == (latest, 3, None)
     assert summary["actions"]["idle"]["accepted"] is True and len(log_lines(tmp_path / "fake-media-calls")) == 5
     third = (tmp_path / "set" / "actions" / "attack" / "takes" / "t03" / "prompt.txt").read_text("utf-8")
     assert "never doubling, no second blade" in third and "never faces the camera" in third
