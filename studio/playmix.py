@@ -201,6 +201,7 @@ def manifest(conn, root, project):
                         "rows",
                         "count",
                         "fps",
+                        "timing",
                     )
                 },
                 "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),

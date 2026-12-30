@@ -98,6 +98,23 @@ class WorkshopTests(unittest.TestCase):
         self.assertTrue((path / "bundle").is_dir())
         self.assertIn("sandbox", self.api.get("/api/preview/" + scene).headers["content-security-policy"])
 
+        scene, path = self.make(
+            "world",
+            ground,
+            source=uid,
+            terrain="s" + "." * 31 + "ww" + "." * 61 + "e",
+            speed=1.4,
+            flow="south",
+            smooth=True,
+            split=2,
+        )
+        record = forge.load(path / "world/world-map.json")["water"]
+        self.assertTrue(record["smooth"])
+        self.assertEqual(record["speed"], 1.4)
+        self.assertEqual(len(forge.load(path / "rooms/rooms.json")["chunks"]), 4)
+        self.assertTrue((path / "rooms/quality/chunk-debug.png").is_file())
+        self.assertNotEqual(forge.load(path / "rooms/quality/chunk-report.json")["qa"]["status"], "fail")
+
     def test_turn(self):
         uid, folder = self.make("turn", angles=8)
         self.assertEqual(forge.load(folder / "asset.json")["count"], 8)
@@ -163,7 +180,10 @@ class WorkshopTests(unittest.TestCase):
             sheet.save(folder / "painting.png")
             return folder / "painting.png", {}
 
-        with patch("server.logged_in", return_value=True), patch("forge.image", side_effect=paint) as painter:
+        with (
+            patch("server.logged_in", return_value=True),
+            patch("forge.image", side_effect=paint) as painter,
+        ):
             uid, folder = self.make("paint", sprite(), "挥手", codex=True, height=44, poses=["挥手"] * 6)
             self.assertTrue((folder / "check/heads.png").is_file())
             _, result = self.make("refine", source=uid, codex=True, tween=True, fix="修复手腕", frame=3)
@@ -187,7 +207,10 @@ class WorkshopTests(unittest.TestCase):
             sheet.save(folder / "painting.png")
             return folder / "painting.png", {}
 
-        with patch("server.logged_in", return_value=True), patch("forge.image", side_effect=paint) as painter:
+        with (
+            patch("server.logged_in", return_value=True),
+            patch("forge.image", side_effect=paint) as painter,
+        ):
             _, folder = self.make(
                 "paint",
                 sprite(),
@@ -228,3 +251,92 @@ class WorkshopTests(unittest.TestCase):
             )
         self.assertEqual(rendered.call_count, 3)
         self.assertTrue((folder / "compare.png").is_file())
+
+    def test_idle_local_and_report(self):
+        eye = {"role": "eye", "box": [0.30, 0.14, 0.42, 0.22]}
+        uid, folder = self.make("idle", sprite(), height=44, idle={"regions": [eye]})
+        meta = forge.load(folder / "asset.json")
+        self.assertGreater(meta["count"], 1)
+        self.assertEqual(sum(meta["timing"]["durationsMs"]), 2400)
+        self.assertTrue((folder / "motion/moves.png").is_file())
+        asset = self.api.get("/api/jobs/" + uid).json()["asset"]
+        data = self.api.get("/api/assets/" + asset + "/motion")
+        self.assertEqual(data.status_code, 200, data.text[:300])
+        self.assertGreater(data.json()["facts"]["everMoves"], 0)
+        self.assertNotEqual(self.api.get("/api/assets/" + asset + "/motion?project=other").status_code, 200)
+
+    def test_advanced_idle(self):
+        def paint(folder, size, refs):
+            if not folder.name.endswith("ask-k"):
+                return refs[0], {}
+            sheet = Image.new("RGB", (1536, 1024), Image.open(refs[1]).getpixel((0, 0)))
+            for i in range(6):
+                pose = sprite().resize((160, 240 - 5 * min(i, 6 - i)), Image.Resampling.NEAREST)
+                sheet.paste(pose, (130 + 512 * (i % 3), 175 + 512 * (i // 3)), pose)
+            sheet.save(folder / "painting.png")
+            return folder / "painting.png", {}
+
+        with (
+            patch("server.logged_in", return_value=True),
+            patch("forge.image", side_effect=paint) as painter,
+        ):
+            _, folder = self.make(
+                "idle", sprite(), codex=True, height=44, idle={"mode": "act", "act": "nod", "interval": 2}
+            )
+            self.assertEqual(painter.call_count, 4)
+            self.assertEqual(forge.load(folder / "idle.json")["course"], ["breath", "breath", "act"])
+            _, folder = self.make("idle", sprite(), codex=True, height=44, idle={"mode": "rigid"})
+            self.assertEqual(forge.load(folder / "idle.json")["carry"], ["breath"])
+
+    def test_idle_sway_and_preflight(self):
+        animal = Image.new("RGBA", (60, 48))
+        animal.paste(sprite())
+        ImageDraw.Draw(animal).rectangle((26, 25, 55, 30), "#cc6738")
+        tail = {
+            "role": "tail",
+            "box": [26 / 60, 24 / 48, 1, 32 / 48],
+            "root": "left",
+            "lag": 12,
+            "swing": 3,
+        }
+        recipe = {"tool": "idle", "height": 44, "idle": {"regions": [tail]}}
+        res = self.api.post(
+            "/api/idle-parts", json={"source": server.as_url(media.png(animal)), "recipe": recipe}
+        )
+        self.assertEqual(res.status_code, 200, res.text[:250])
+        _, folder = self.make("idle", animal, height=44, idle=recipe["idle"])
+        self.assertGreater(forge.load(folder / "asset.json")["count"], 2)
+        self.assertTrue((folder / "parts/ends.png").is_file())
+        self.assertEqual(self.submit("idle", animal, idle={"mode": "act"}).status_code, 400)
+        self.assertEqual(self.submit("idle", animal, idle={"mode": "local"}, codex=True).status_code, 400)
+
+    def test_tall_sprite_small_motion(self):
+        art = sprite().resize((128, 192), Image.Resampling.NEAREST)
+
+        def check(folder, size, refs):
+            text = (folder / "prompt.txt").read_text()
+            self.assertIn("THE MOVEMENT IS SMALL", text)
+            self.assertIn("two pixels", text)
+            raise ValueError("stop before painting")
+
+        spec = atelier.normalize(
+            {"kind": "animation", "prompt": "breath"},
+            {
+                "recipe": {
+                    "tool": "paint",
+                    "height": 190,
+                    "codex": True,
+                    "small": "only two pixels",
+                    "poses": ["breathe"] * 6,
+                }
+            },
+        )
+        dest = self.root / "tall"
+        dest.mkdir()
+        art.save(self.root / "reference.png")
+        worker = atelier.Workshop(spec, self.root, dest, lambda *_: None)
+        with (
+            patch("forge.image", side_effect=check),
+            self.assertRaisesRegex(ValueError, "stop before painting"),
+        ):
+            worker.paint()

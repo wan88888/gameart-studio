@@ -1,3 +1,5 @@
+import { sequence } from './Timing'
+import type { Timing } from './core'
 import { LiveView } from './LiveView'
 import type { Form } from './Drafts'
 import { WorkshopLinks } from './Atelier'
@@ -50,7 +52,12 @@ export function Tools({ ctx, page, form }: { ctx: Context; page: string; form: F
   const [unpremultiply, correctAlpha] = field('unpremultiply', false)
   const [pixel, setPixel] = field('pixel', true)
   const [busy, setBusy] = useState(false)
-  const [frame, setFrame] = useState(0)
+  const [cursor, setFrame] = useState(0)
+  const [policy, setPolicy] = field<Timing['policy']>('policy', 'cycle')
+  const [times, setTimes] = field<number[]>('times', [])
+  const [gifScale, scaleGif] = field('gifScale', 1)
+  const [gifPlays, repeatGif] = field('gifPlays', 0)
+  const [gifBackground, bgGif] = field('gifBackground', '')
   const [playing, setPlaying] = useState(preview)
   const [fps, setFps] = field('fps', 10)
   const [dims, setDims] = useState([0, 0])
@@ -60,6 +67,28 @@ export function Tools({ ctx, page, form }: { ctx: Context; page: string; form: F
   const fw = Math.floor(dims[0] / cols),
     fh = Math.floor(dims[1] / rows)
   const valid = count >= 1 && count <= rows * cols && cols * rows <= 256 && fw > 0 && fh > 0
+  const order = sequence(valid ? count : 1, policy)
+  const frame = order[cursor] ?? 0
+  const ms =
+    times.length === count
+      ? times
+      : order.slice(0, count).map((_, i) => Math.round(((i + 1) * 1000) / fps) - Math.round((i * 1000) / fps))
+  const timing =
+    preview && valid
+      ? { policy, durationsMs: ms }
+      : !merge &&
+          origin?.count === count &&
+          origin.cols === cols &&
+          origin.rows === rows &&
+          origin.fps === fps
+        ? origin.timing
+        : undefined
+  function reset(t?: Timing | null) {
+    setFrame(0)
+    setPolicy(t?.policy || 'cycle')
+    setTimes(t?.durationsMs || [])
+    repeatGif(t?.policy === 'oneshot' ? 1 : 0)
+  }
   async function run(fn: () => Promise<void>) {
     setBusy(true)
     try {
@@ -71,10 +100,16 @@ export function Tools({ ctx, page, form }: { ctx: Context; page: string; form: F
     }
   }
   useEffect(() => {
-    if (!playing || !url || !preview || !valid) return
-    const timer = setInterval(() => setFrame((f) => (f + 1) % count), 1000 / fps)
-    return () => clearInterval(timer)
-  }, [playing, count, fps, url, valid, preview])
+    if (!playing || !url || !preview || !valid || count < 2) return
+    const timer = setTimeout(
+      () => {
+        if (policy === 'oneshot' && cursor === count - 1) setPlaying(false)
+        else setFrame((cursor + 1) % order.length)
+      },
+      Math.max(10, ms[frame]),
+    )
+    return () => clearTimeout(timer)
+  }, [playing, count, fps, url, valid, preview, cursor, policy, times])
   useEffect(() => {
     if (!url) return
     const img = new Image()
@@ -98,7 +133,7 @@ export function Tools({ ctx, page, form }: { ctx: Context; page: string; form: F
         setCutout(false)
       }
       setFps(a.fps)
-      setFrame(0)
+      reset(a.timing)
       setDirty(process)
       setResult(
         process ? { ...blank, source: src } : { source: src, cols: a.cols, rows: a.rows, count: a.count },
@@ -124,14 +159,14 @@ export function Tools({ ctx, page, form }: { ctx: Context; page: string; form: F
       setOrigin(undefined)
       setOriginal(video ? '' : src)
       setName(f.name.replace(/\.[^.]+$/, '') + (merge ? ' · 合图' : ''))
-      setFrame(0)
+      reset()
       setResult(next)
       setDirty(process)
     })
   }
   function changeGrid(c: number, r: number) {
     setResult({ ...result, cols: c, rows: r, count: c * r })
-    setFrame(0)
+    reset()
     setDirty(merge)
   }
   const [live, setLive] = useState<Result>()
@@ -189,6 +224,7 @@ export function Tools({ ctx, page, form }: { ctx: Context; page: string; form: F
     void run(async () => {
       await request('save', {
         ...result,
+        timing,
         name,
         fps,
         kind: version ? origin?.kind : process ? 'image' : preview ? 'animation' : 'sheet',
@@ -206,7 +242,7 @@ export function Tools({ ctx, page, form }: { ctx: Context; page: string; form: F
       const res = await fetch('/api/export', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...result, op, fps }),
+        body: JSON.stringify({ ...result, op, fps, timing, gifScale, gifPlays, gifBackground }),
       })
       if (!res.ok) throw Error((await res.json()).error)
       const blob = URL.createObjectURL(await res.blob())
@@ -372,7 +408,7 @@ export function Tools({ ctx, page, form }: { ctx: Context; page: string; form: F
                     value={count || ''}
                     onChange={(e) => {
                       setResult({ ...result, count: +e.target.value })
-                      setFrame(0)
+                      reset()
                     }}
                   />
                 </label>
@@ -383,7 +419,10 @@ export function Tools({ ctx, page, form }: { ctx: Context; page: string; form: F
                     min="1"
                     max="30"
                     value={fps || ''}
-                    onChange={(e) => setFps(Math.min(30, Math.max(1, +e.target.value)))}
+                    onChange={(e) => {
+                      setTimes([])
+                      setFps(Math.min(30, Math.max(1, +e.target.value)))
+                    }}
                   />
                 </label>
               </div>
@@ -394,6 +433,97 @@ export function Tools({ ctx, page, form }: { ctx: Context; page: string; form: F
                     ? '按选取顺序排列，自动居中并补齐透明区域。'
                     : '上传时自动检测等距网格，请核对行列数。切分包包含独立 PNG、原图和 atlas.json。'}
               </small>
+              {preview && url && valid && (
+                <div className="stack compact">
+                  <label>
+                    播放模式
+                    <select
+                      value={policy}
+                      onChange={(e) => {
+                        const p = e.target.value as Timing['policy']
+                        setPolicy(p)
+                        setFrame(0)
+                        repeatGif(p === 'oneshot' ? 1 : 0)
+                      }}
+                    >
+                      <option value="cycle">循环</option>
+                      <option value="oneshot">单次 · 停在末帧</option>
+                      <option value="pingpong">往返</option>
+                    </select>
+                  </label>
+                  <details>
+                    <summary>逐帧时长 · {order.reduce((sum, i) => sum + ms[i], 0)} ms</summary>
+                    <small>修改帧率会重置时长。往返共用同一帧的设置。</small>
+                    <div className="time-grid">
+                      {ms.map((v, i) => (
+                        <label key={i}>
+                          第 {i + 1} 帧 (ms)
+                          <input
+                            type="number"
+                            min="10"
+                            max="10000"
+                            value={v || ''}
+                            onFocus={() => step(i)}
+                            onChange={(e) => {
+                              const next = [...ms]
+                              next[i] = +e.target.value
+                              setTimes(next)
+                            }}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    <button className="link" onClick={() => setTimes([])}>
+                      恢复统一帧率
+                    </button>
+                  </details>
+                  {ms.some((v) => !Number.isInteger(v) || v < 10 || v > 10000) && (
+                    <small role="alert">每帧时长需为 10 至 10000 的整数毫秒。</small>
+                  )}
+                  <details>
+                    <summary>GIF 设置 · {gifScale}×</summary>
+                    <div className="time-grid">
+                      <label>
+                        像素倍率
+                        <select value={gifScale} onChange={(e) => scaleGif(+e.target.value)}>
+                          {[1, 2, 3, 4, 6, 8].map((x) => (
+                            <option value={x} key={x}>
+                              {x}×
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        播放次数
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={gifPlays}
+                          onChange={(e) => repeatGif(+e.target.value)}
+                        />
+                      </label>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={!gifBackground}
+                          onChange={(e) => bgGif(e.target.checked ? '' : '#323640')}
+                        />{' '}
+                        透明背景
+                      </label>
+                      {gifBackground && (
+                        <input
+                          aria-label="GIF 背景色"
+                          type="color"
+                          value={gifBackground}
+                          onChange={(e) => bgGif(e.target.value)}
+                        />
+                      )}
+                    </div>
+                    <small>0 次表示无限循环。GIF 按 10 毫秒取整。</small>
+                  </details>
+                </div>
+              )}
               {url && !dirty && (
                 <small>
                   {valid
@@ -457,7 +587,10 @@ export function Tools({ ctx, page, form }: { ctx: Context; page: string; form: F
               <button
                 aria-label={playing ? '暂停' : '播放'}
                 className="icon"
-                onClick={() => setPlaying(!playing)}
+                onClick={() => {
+                  if (!playing && policy === 'oneshot' && frame === count - 1) setFrame(0)
+                  setPlaying(!playing)
+                }}
               >
                 {playing ? <Pause /> : <Play />}
               </button>

@@ -11,6 +11,7 @@ import media
 import playmix
 import production
 import storage
+import timing
 from PIL import Image
 
 
@@ -56,24 +57,37 @@ def godot(info):
                 "region = Rect2(%d, %d, %d, %d)" % (f["x"], f["y"], f["w"], f["h"]),
             ]
         )
-        seq.append('{"duration":1.0,"texture":SubResource("frame_%d")}' % i)
+    for i in info["sequence"]:
+        duration = info["frames"][i]["durationMs"] * info["fps"] / 1000
+        seq.append('{"duration":%s,"texture":SubResource("frame_%d")}' % (duration, i))
     lines.extend(
         [
             "[resource]",
             'animations = [{"frames":['
             + ",".join(seq)
-            + '],"loop":true,"name":&"default","speed":%s}]' % info["fps"],
+            + '],"loop":%s,"name":&"default","speed":%s}]' % (json.dumps(info["loop"]), info["fps"]),
         ]
     )
     return "\n\n".join(lines) + "\n"
 
 
-def mp4(frames, fps):
+def mp4(frames, track):
     with tempfile.TemporaryDirectory() as tmp:
         for i, frame in enumerate(frames):
             matte = Image.new("RGB", frame.size, "#323640")
             matte.paste(frame, mask=frame.getchannel("A"))
             matte.save(Path(tmp) / f"{i:03}.png")
+        lines = []
+        for i in timing.sequence(track):
+            lines.extend(
+                [
+                    f"file '{i:03}.png'",
+                    "option framerate 1000",
+                    f"duration {track['durationsMs'][i] / 1000:.3f}",
+                ]
+            )
+        lines.extend([f"file '{i:03}.png'", "option framerate 1000"])
+        (Path(tmp) / "frames.txt").write_text("\n".join(lines) + "\n")
         try:
             subprocess.run(
                 [
@@ -81,10 +95,14 @@ def mp4(frames, fps):
                     "-nostdin",
                     "-v",
                     "error",
-                    "-framerate",
-                    str(fps),
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "0",
                     "-i",
-                    "%03d.png",
+                    "frames.txt",
+                    "-fps_mode",
+                    "vfr",
                     "-an",
                     "-vf",
                     "pad=ceil(iw/2)*2:ceil(ih/2)*2",
@@ -153,6 +171,8 @@ def selection(conn, root, project, ids, preset, stream):
                 )
             }
             prefix = a["kind"] + "-" + a["id"][:12] + f"-v{a['version']}/"
+            track = timing.normalize(a["timing"], a["count"], a["fps"])
+            info.update(timing=track, sequence=timing.sequence(track), loop=track["policy"] != "oneshot")
             index.append({"path": prefix, **info})
             z.write(path, prefix + "sheet.png")
             w, h = a["width"] // a["cols"], a["height"] // a["rows"]
@@ -164,7 +184,7 @@ def selection(conn, root, project, ids, preset, stream):
                     "y": i // a["cols"] * h,
                     "w": w,
                     "h": h,
-                    "durationMs": round(1000 / a["fps"]),
+                    "durationMs": track["durationsMs"][i],
                 }
                 for i in range(a["count"])
             ]
@@ -178,7 +198,7 @@ def selection(conn, root, project, ids, preset, stream):
                 frames = media.slices(im, a["cols"], a["rows"], a["count"])
                 if preset == "preview" and len(frames) > 1:
                     z.writestr(prefix + "preview.gif", media.export(im, {**info, "op": "gif"})[0])
-                    z.writestr(prefix + "preview.mp4", mp4(frames, a["fps"]))
+                    z.writestr(prefix + "preview.mp4", mp4(frames, track))
                 if preset == "art":
                     for i, frame in enumerate(frames):
                         z.writestr(prefix + f"frames/{i:03}.png", media.png(frame))

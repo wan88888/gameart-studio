@@ -43,9 +43,11 @@ class JobStatus(BaseModel):
     mode: str
     action: str
     cells: str
+    split: int = 0
 
 
 class SaveAsset(BaseModel):
+    timing: dict | None = None
     origin: str = ""
     name: str
     kind: str

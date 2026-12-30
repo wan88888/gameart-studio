@@ -16,6 +16,7 @@ import media
 import production
 import providers
 import storage
+import timing
 import workflows
 import world
 from database import assets, jobs, projects
@@ -98,6 +99,11 @@ def normalize(item, config):
             )
             spec["seconds"] = min(values, key=lambda n: abs(n - 4))
             spec["fps"] = min(spec["fps"], 64 // spec["seconds"])
+        spec["playback"] = item.get("playback", "auto")
+        if spec["playback"] not in ("auto", "cycle", "oneshot", "pingpong"):
+            raise ValueError("播放模式无效")
+        if spec["playback"] == "pingpong" and spec["action"] != "待机":
+            raise ValueError("自动生成往返仅适用于待机，其他动作请使用动画预览编辑")
         spec["findCycle"] = item.get("findCycle") is True
         spec["keyMode"] = item.get("keyMode", "auto")
         if spec["keyMode"] not in ("auto", "none"):
@@ -117,6 +123,9 @@ def normalize(item, config):
         if spec["view"] == "无缝地形":
             spec["size"] = "1024x1024"
         if spec["view"] in ("俯视地图", "等距场景"):
+            spec["split"] = item.get("split", 0)
+            if spec["split"] not in (0, 2, 4):
+                raise ValueError("分块数量无效")
             spec["cells"] = world.layout(spec["size"], item.get("cells", ""))[2]
         elif mode == "map" and spec["view"] != "无缝地形":
             raise ValueError("请先选择地图或地形")
@@ -241,13 +250,16 @@ def enqueue(conn, data, root, logged_in, project="default", actor=None):
             spec["origin"] = identity
         if origin:
             spec["origin"] = (
-                conn.scalar(select(jobs.c.asset).where(jobs.c.id == origin, jobs.c.project == project)) or ""
+                conn.scalar(select(jobs.c.asset).where(jobs.c.id == origin, jobs.c.project == project))
+                or ""
             )
         elif data.get("referenceId"):
             spec["origin"] = (
                 conn.scalar(
                     select(assets.c.id).where(
-                        assets.c.id == data["referenceId"], assets.c.project == project, assets.c.trashed == 0
+                        assets.c.id == data["referenceId"],
+                        assets.c.project == project,
+                        assets.c.trashed == 0,
                     )
                 )
                 or ""
@@ -390,12 +402,15 @@ def _build(root, job, spec, stage, folder, out, deliver):
     if providers.paid(spec):
         source = "api:" + providers.paid(spec).split("/", 1)[0]
     image.save(deliver / "asset.png")
+    track = timing.generated(deliver, count, spec["fps"]) if count > 1 else None
     if count > 1:
         gif, _ = media.export(
-            image, {"cols": cols, "rows": rows, "count": count, "fps": spec["fps"], "op": "gif"}
+            image,
+            {"cols": cols, "rows": rows, "count": count, "fps": spec["fps"], "op": "gif", "timing": track},
         )
         (deliver / "preview.gif").write_bytes(gif)
     write_manifest = {
+        "timing": track,
         "name": job["name"],
         "kind": kind,
         "source": source,
@@ -420,7 +435,7 @@ def _build(root, job, spec, stage, folder, out, deliver):
     if flow:
         stage("执行工作流 · " + flow["name"])
         try:
-            preview, data, mime = assembly.execute(flow, result, spec["fps"])
+            preview, data, mime = assembly.execute(flow, result, spec["fps"], track)
             preview.save(deliver / "workflow-preview.png")
             (deliver / ("workflow.gif" if mime == "image/gif" else "workflow.zip")).write_bytes(data)
         except ValueError as exc:

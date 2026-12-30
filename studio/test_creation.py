@@ -154,3 +154,48 @@ class CreationTests(unittest.TestCase):
         revised = next(a for a in self.state()["assets"] if a["family"] == original and a["version"] == 2)
         self.assertIn("#FF00FF", revised["prompt"])
         self.assertNotIn("#00FF00", revised["prompt"])
+
+    def test_timing_roundtrip(self):
+        source = server.as_url((self.root / (self.aid + ".png")).read_bytes())
+        body = dict(source=source, name="可变时长", kind="animation", cols=2, rows=2, count=4, fps=10)
+        track = {"policy": "pingpong", "durationsMs": [50, 60, 130, 220]}
+        self.post("save", 400, **body, timing={"durationsMs": [10]})
+        self.post("save", 400, **body, timing={"policy": "invalid"})
+        uid = self.post("save", **body, timing=track).json()["id"]
+        new = self.post("assets/" + uid + "/restore-version").json()["id"]
+        self.assertEqual(next(a["timing"] for a in self.state()["assets"] if a["id"] == new), track)
+        for preset in ("unity", "godot", "preview"):
+            with ZipFile(io.BytesIO(self.post("delivery", ids=[new], preset=preset).content)) as archive:
+                meta = json.loads(
+                    archive.read(next(n for n in archive.namelist() if n.endswith("atlas.json")))
+                )
+                self.assertEqual(meta["sequence"], [0, 1, 2, 3, 2, 1])
+                self.assertEqual([f["durationMs"] for f in meta["frames"]], track["durationsMs"])
+                if preset == "godot":
+                    self.assertIn(
+                        b'"duration":2.2',
+                        archive.read(next(n for n in archive.namelist() if n.endswith(".tres"))),
+                    )
+        raw = self.post(
+            "export", **body, timing=track, op="gif", gifPlays=1, gifScale=2, gifBackground="#abc"
+        ).content
+        with Image.open(io.BytesIO(raw)) as gif:
+            self.assertNotIn("loop", gif.info)
+            self.assertEqual(gif.size, (32, 32))
+            total = 0
+            for i in range(gif.n_frames):
+                gif.seek(i)
+                total += gif.info["duration"]
+            self.assertEqual(total, 650)
+        self.post("export", 400, **body, timing=track, op="gif", gifScale=99)
+        self.post("export", **body, timing=track, op="engine")
+
+    def test_disconnected_rooms(self):
+        grid = "se" + "." * 94
+        good = self.post("check-rooms", cells=grid, size="768x512", split=2).json()
+        self.assertNotEqual(good["status"], "fail")
+        bad = self.post(
+            "check-rooms", cells=grid[:48] + "x" * 12 + grid[60:], size="768x512", split=2
+        ).json()
+        self.assertEqual(bad["status"], "fail")
+        self.assertTrue(bad["problems"])

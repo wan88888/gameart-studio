@@ -83,7 +83,8 @@ class ProductionTests(unittest.TestCase):
             self.assertIn("俯视地图 / 像素风", text)
             self.assertNotIn("[", text)
             forge.write(
-                server.DATA / "check.json", {"qa": {"checks": [{"id": "demo", "status": "fail", "value": 2}]}}
+                server.DATA / "check.json",
+                {"qa": {"checks": [{"id": "demo", "status": "fail", "value": 2}]}},
             )
         self.assertEqual(trace["qc"], "fail")
         self.assertEqual(trace["findings"][0]["check"]["value"], 2)
@@ -201,3 +202,27 @@ class ProductionTests(unittest.TestCase):
         self.assertTrue({"register_clip.py", "gait_loop.py", "engine_export.py"} <= executed)
         self.assertTrue(forge.load(engine / "animation.json")["loop"])
         self.assertTrue((engine / "run.webm").exists())
+
+    def test_idle_pingpong_package(self):
+        item = {
+            "kind": "animation",
+            "mode": "video",
+            "action": "待机",
+            "size": "1536x1024",
+            "fps": 4,
+            "playback": "pingpong",
+            "keyMode": "none",
+        }
+        url = server.as_url((forge.ROOT / "src/video2dsprite-ryo/run-6s.mp4").read_bytes())
+        with server.db() as conn:
+            server.enqueue(conn, {"items": [item], "video": url})
+        server.process_next()
+        with server.db() as conn:
+            job = conn.exec_driver_sql("SELECT * FROM jobs").mappings().first()
+        self.assertEqual(job["status"], "done", job["error"])
+        dest = server.DATA / job["product"]
+        meta = forge.load(dest / "engine/animation.json")
+        self.assertEqual(meta["loopPolicy"], "cycle")
+        self.assertTrue(meta["pingpongBaked"])
+        self.assertEqual(meta["sourceIndices"][-1], 1)
+        self.assertEqual(forge.load(dest / "asset.json")["timing"]["durationsMs"], meta["durationsMs"])

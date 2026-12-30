@@ -19,6 +19,7 @@ import media
 import playmix
 import production
 import storage
+import timing
 from database import assets, jobs, projects
 from sqlalchemy import select
 
@@ -45,8 +46,10 @@ def insert(
     project="default",
     author="",
     origin="",
+    track=None,
 ):
     im, cols, rows, count = result
+    track = timing.normalize(track, count, fps) if track is not None else None
     uid = uuid.uuid4().hex
     group = parent or uid
     old = None
@@ -83,6 +86,7 @@ def insert(
             rows=rows,
             count=count,
             fps=fps,
+            timing=track,
             star=old["star"] if old else 0,
             folder=old["folder"] if old else "",
             tags=old["tags"] if old else "",
@@ -172,7 +176,9 @@ def process_next():
         current = jobs.c.id == uid
         if job["parent"]:
             parent = (
-                conn.execute(select(jobs).where(jobs.c.id == job["parent"], jobs.c.project == job["project"]))
+                conn.execute(
+                    select(jobs).where(jobs.c.id == job["parent"], jobs.c.project == job["project"])
+                )
                 .mappings()
                 .first()
             )
@@ -223,15 +229,17 @@ def process_next():
         with db(True) as conn:
             if conn.scalar(select(jobs.c.cancel_requested).where(current).with_for_update()):
                 raise Cancelled()
+            manifest = forge.load(DATA / product / "asset.json")
             asset = insert(
                 conn,
                 job["name"],
                 job["kind"],
                 result,
                 parent=spec.get("production", {}).get("family"),
-                prompt=forge.load(DATA / product / "asset.json")["prompt"],
+                prompt=manifest["prompt"],
                 source=source,
                 fps=spec["fps"],
+                track=manifest.get("timing"),
                 project=job["project"],
                 author=original.get("author", ""),
                 origin=(parent["asset"] if job["parent"] else original.get("origin", "")),
@@ -316,6 +324,7 @@ def change(conn, endpoint, data, project="default", actor=None):
             origin=data.get("origin", ""),
             author=(actor or {}).get("name", ""),
             fps=media.bounded(data.get("fps", 10), 1, 30),
+            track=data.get("timing"),
             project=project,
         )
         return {"id": uid}
@@ -329,7 +338,9 @@ def change(conn, endpoint, data, project="default", actor=None):
                 events = production.history(conn, project, aid)
                 if events and events[-1]["verdict"] == "accepted":
                     raise ValueError("该素材有已确认的版本，请先撤销审核")
-        values = {"star": 1 - assets.c.star} if endpoint == "star" else {"trashed": int(endpoint == "trash")}
+        values = (
+            {"star": 1 - assets.c.star} if endpoint == "star" else {"trashed": int(endpoint == "trash")}
+        )
         if not conn.execute(
             assets.update()
             .where(assets.c.family == data["family"], assets.c.project == project)

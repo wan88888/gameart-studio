@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { cellAt } from './Timing'
 import { blank, editRecipe, type Layer } from './catalog'
 import { download, file, kinds, request, type Context } from './core'
 
@@ -56,7 +57,7 @@ export function Stage({ ctx }: { ctx: Context }) {
         const a = get(l),
           im = images.current[i]
         if (!a || !im) return
-        const n = Math.floor((time.current * l.fps) / 1000) % a.count,
+        const n = cellAt(a, time.current, l.fps),
           w = im.width / a.cols,
           h = im.height / a.rows
         const ratio = (a.kind === 'scene' ? Math.max : Math.min)(c.width / w, c.height / h) * l.scale

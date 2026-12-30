@@ -60,7 +60,10 @@ def run(skill, name, *args, timeout=150):
         )
     except subprocess.TimeoutExpired as exc:
         raise ValueError(f"{name} 处理超时") from exc
-    qc = name in ("sheet_qc", "snap_prop_sheet", "top_down") and result.returncode == 4
+    qc = (
+        name in ("sheet_qc", "snap_prop_sheet", "top_down", "validate_chunks", "build_scene_preview")
+        and result.returncode == 4
+    )
     record(
         skill,
         name + ".py",

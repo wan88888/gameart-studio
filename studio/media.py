@@ -16,6 +16,7 @@ import forge
 import numpy as np
 import providers
 import sprites
+import timing
 from PIL import Image, ImageOps
 from workflows import SPRITE, map_prompt, record
 
@@ -216,16 +217,22 @@ def export(im, spec):
     fps = bounded(spec.get("fps", 10), 1, 30)
     frames = list(slices(im, cols, rows, count))
     stream = io.BytesIO()
+    track = timing.normalize(spec.get("timing"), count, fps)
+    order = timing.sequence(track)
     if spec["op"] == "gif":
-        sprites.gif(frames, stream, fps)
-        return stream.getvalue(), "image/gif"
+        return timing.gif(frames, track, spec), "image/gif"
     if spec["op"] == "engine":
         (ROOT / "outputs").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT / "outputs") as tmp:
             output = Path(tmp) / "sprite"
             w, h = frames[0].size
             sprites.engine_clips(
-                frames, output, "sprite", [round(1000 / fps)] * count, [w // 2, h // 2], loop=count > 1
+                [frames[i] for i in order],
+                output,
+                "sprite",
+                [track["durationsMs"][i] for i in order],
+                [w // 2, h // 2],
+                loop=count > 1 and track["policy"] != "oneshot",
             )
             with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as z:
                 for path in output.rglob("*"):
@@ -234,7 +241,15 @@ def export(im, spec):
         return stream.getvalue(), "application/zip"
 
     w, h = frames[0].size
-    manifest = {"cols": cols, "rows": rows, "count": count, "fps": fps, "image": "sheet.png", "frames": {}}
+    manifest = {
+        "timing": track,
+        "cols": cols,
+        "rows": rows,
+        "count": count,
+        "fps": fps,
+        "image": "sheet.png",
+        "frames": {},
+    }
     with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("sheet.png", png(im))
         for n, frame in enumerate(frames):
@@ -254,7 +269,9 @@ def brief(spec):
         return f"已有底图 · {spec['view']} · {spec['size']}"
     kind, size = spec["kind"], spec["size"]
     subject = spec["prompt"] or "忠实保留参考图的角色特征与配色"
-    desc = f"原创游戏{KINDS[kind]}素材。{subject}。风格：{spec['style']}。构图：{spec['view']}。画布 {size}。"
+    desc = (
+        f"原创游戏{KINDS[kind]}素材。{subject}。风格：{spec['style']}。构图：{spec['view']}。画布 {size}。"
+    )
     if kind == "scene":
         if spec.get("cells"):
             desc += "最后一张参考图为布局约束图，严格按原位置和比例绘制。绿色为平地，黄褐色为可通行道路，蓝色为水域，灰色为不可通过的岩石或建筑。不要画说明、格线或图例。路线必须贯通。"

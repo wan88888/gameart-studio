@@ -76,7 +76,7 @@ def sources(spec):
             yield extract(MAP, GUIDES[MAP])
         if r["tool"] not in ("styles", "props", "side"):
             yield extract(SPRITE, ["Pipeline", "Acceptance"])
-        if r["tool"] == "walk":
+        if r["tool"] in ("walk","idle"):
             yield extract(VIDEO, ["Motion and geometry rules", "Runtime and acceptance"])
         return
     if mode not in ("fx", "map", "video"):

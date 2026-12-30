@@ -1,6 +1,6 @@
 .forge-tools {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 9px;
   margin-bottom: 22px;
 }
@@ -75,6 +75,9 @@
 .trial-grid button:hover {
   border-color: var(--accent);
 }
+.trial-grid [data-land='w'] {
+  background: repeating-linear-gradient(165deg, #14a6dcbd 0 5px, #066baacc 5px 8px);
+}
 .trial-grid [data-land='x'] {
   background: #242233bc;
 }
@@ -116,6 +119,19 @@
   height: auto;
   max-height: 420px;
   image-rendering: pixelated;
+}
+.idle-area {
+  width: min(100%, 380px);
+  max-width: 100%;
+}
+.idle-area img {
+  width: 100%;
+  max-height: none;
+}
+.idle-area span {
+  color: white;
+  text-shadow: 0 1px 3px black;
+  font-size: 12px;
 }
 .hand-area span {
   position: absolute;

@@ -34,6 +34,7 @@ assets = sa.Table(
     *(sa.Column(n, sa.Integer) for n in ("width", "height", "cols", "rows", "count", "fps", "star")),
     *(string(n) for n in ("folder", "tags", "author", "origin")),
     sa.Column("delivery", sa.Integer, nullable=False, server_default="0"),
+    sa.Column("timing", sa.JSON),
     string("source"),
     string("prompt"),
     sa.Column("created", sa.BigInteger),

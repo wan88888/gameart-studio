@@ -195,5 +195,95 @@ def build(im, spec, out):
     flat = {**draft, "layers": [{"name": "base", "kind": "image", "image": "base/background.png"}]}
     ldtk = write(out / "ldtk-source.json", flat)
     run(MAP, "export_ldtk", "--bundle", ldtk, "--output-dir", out / "ldtk")
-    run(MAP, "build_scene_preview", "--bundle", bundle, "--output-dir", out / "preview")
+    if spec.get("split"):
+        chunks(cells, w, TILE, spec["split"], out, im)
+    run(MAP, "build_scene_preview", "--bundle", bundle, "--output-dir", out / "preview", "--verify")
     return im, 1, 1, 1
+
+
+def chunks(cells, width, tile, split, dest, image=None):
+    """Carve the existing collision grid into rooms with reciprocal open spans."""
+    import json
+    from itertools import groupby
+
+    height = len(cells) // width
+    if split not in (2, 4) or width % split or height % split:
+        raise ValueError("地图不能按此尺寸分块")
+    cw, ch = width // split, height // split
+    rows = [[f"r{y + 1}c{x + 1}" for x in range(split)] for y in range(split)]
+    sx, sy = cells.index("s") % width, cells.index("s") // width
+    plan = {
+        "schema": "generate2dmap.room_chunk.v1",
+        "cell": tile,
+        "graph": rows,
+        "chunks": [],
+        "start": {
+            "chunk": rows[sy // ch][sx // cw],
+            "x": (sx % cw + 0.5) * tile,
+            "y": (sy % ch + 0.5) * tile,
+        },
+    }
+
+    def open_cell(x, y):
+        return 0 <= x < width and 0 <= y < height and cells[y * width + x] not in "bwx"
+
+    folder = dest / "rooms"
+    folder.mkdir()
+    for row, names in enumerate(rows):
+        for col, name in enumerate(names):
+            x, y = col * cw, row * ch
+            grid = ["".join("." if open_cell(x + i, y + j) else "#" for i in range(cw)) for j in range(ch)]
+            sockets = {}
+            for side, dx, dy in (("N", 0, -1), ("S", 0, 1), ("E", 1, 0), ("W", -1, 0)):
+                entries = []
+                for n in range(ch if dx else cw):
+                    a = x + (cw - 1 if dx > 0 else 0) + (n if dy else 0)
+                    b = y + (ch - 1 if dy > 0 else 0) + (n if dx else 0)
+                    entries.append(open_cell(a, b) and open_cell(a + dx, b + dy))
+                offset = 0
+                sockets[side] = []
+                for passed, group in groupby(entries):
+                    length = len(list(group)) * tile
+                    if passed:
+                        sockets[side].append({"offset": offset, "width": length, "material": "ground"})
+                    offset += length
+            plan["chunks"].append(
+                {"id": name, "size": [cw * tile, ch * tile], "sockets": sockets, "grid": grid}
+            )
+            if image is not None:
+                image.crop((x * tile, y * tile, (x + cw) * tile, (y + ch) * tile)).save(
+                    folder / (name + ".png")
+                )
+    path = write(folder / "rooms.json", plan)
+    result = run(MAP, "validate_chunks", "--chunks", path, "--output-dir", folder / "quality")
+    return json.loads(result.splitlines()[-1])
+
+
+def surface(ground, grid, recipe, dest):
+    """Reserve blue for Forge's water mask while preserving the original plate."""
+    pixels = np.asarray(ground).copy()
+    mask = np.array([v == "w" for v in grid]).reshape(8, 12).repeat(40, 0).repeat(40, 1)
+    blue = pixels[..., 2].astype(int) - pixels[..., :2].max(axis=2)
+    # Limit key spill only around wet cells and saturated blue islands.
+    from scipy.ndimage import binary_dilation
+
+    protect = (blue > 110) | ((blue > 26) & binary_dilation(mask, iterations=2))
+    pixels[..., 2][protect] -= (blue[protect] - 24).astype(np.uint8)
+    pixels[mask] = (0, 0, 255)
+    Image.fromarray(pixels).save(dest / "ground.png")
+    # A periodic height field gives the upstream renderer a tileable brightness pattern.
+    y, x = np.indices((600, 600)) * (2 * np.pi / 600)
+    waves = (
+        np.sin(14 * y + 2 * np.sin(4 * x)) + 0.6 * np.cos(23 * y - 5 * x) + 0.35 * np.sin(19 * x + 9 * y)
+    )
+    Image.fromarray(np.uint8(120 + 55 * waves)).convert("RGB").save(dest / "surface.png")
+    flow = {"still": [0, 0], "east": [1, 0], "west": [-1, 0], "north": [0, -1], "south": [0, 1]}
+    return {
+        "pattern": "surface.png",
+        "deep": ["#184563", "#3385ae", "#74c5d5", "#caf4e7"],
+        "smooth": recipe.smooth,
+        "overhang": 0,
+        "speed": recipe.speed,
+        "flow": flow[recipe.flow],
+        "waves": recipe.waves,
+    }

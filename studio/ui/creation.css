@@ -268,3 +268,15 @@
     flex-basis: 100%;
   }
 }
+.time-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+  gap: 10px;
+  padding: 10px 0;
+  max-height: 245px;
+  overflow: auto;
+}
+.time-grid input:not([type='checkbox']) {
+  width: 100%;
+  min-width: 0;
+}

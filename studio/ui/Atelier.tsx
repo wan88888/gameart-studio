@@ -1,3 +1,5 @@
+import { Rooms } from './Rooms'
+import { IdleEditor, baseIdle } from './Idle'
 import { TemplatePreview, LiveView } from './LiveView'
 import { Editor, type Form as DraftForm } from './Drafts'
 import { Preflight, useUpload, useDimensions, mapIssue, friendly } from './Preflight'
@@ -6,6 +8,7 @@ import {
   Box,
   Compass,
   Footprints,
+  Wind,
   Flame,
   Grid3X3,
   Map,
@@ -16,7 +19,7 @@ import {
   Film,
   Undo2,
 } from 'lucide-react'
-import { type Context, type Asset, file, request, Upload, Gallery, Dialog, clock } from './core'
+import { api, type Context, type Asset, file, request, Upload, Gallery, Dialog, clock } from './core'
 import { Bundle, type Catalog } from './Production'
 import './atelier.css'
 
@@ -27,6 +30,13 @@ const tools = [
     'animation',
     Compass,
     '生成站立与四帧行走图集，含法线、脚底锚点、步点事件和可操作的角色预览。',
+  ],
+  [
+    'idle',
+    '动态待机',
+    'animation',
+    Wind,
+    '用单张透明或纯色底全身图制作呼吸、眨眼与部件摆动。可先在本地查看部件划分。',
   ],
   [
     'paint',
@@ -233,7 +243,7 @@ function HandArea({ url, box, update }: { url: string; box: number[]; update: (v
 
 function Terrain({ url, grid, change }: { url: string; grid: string; change: (value: string) => void }) {
   const [brush, set] = useState('x')
-  const labels: Record<string, string> = { x: '障碍', '.': '可走', s: '起点', e: '终点' }
+  const labels: Record<string, string> = { x: '障碍', w: '水域', '.': '可走', s: '起点', e: '终点' }
   return (
     <div className="stack compact">
       <div className="row wrap">
@@ -266,8 +276,8 @@ function Terrain({ url, grid, change }: { url: string; grid: string; change: (va
 }
 
 const related: Record<string, Tool[]> = {
-  character: ['directions'],
-  animation: ['paint', 'walk', 'refine'],
+  character: ['directions', 'idle'],
+  animation: ['idle', 'paint', 'walk', 'refine'],
   item: ['turn', 'props'],
   scene: ['styles', 'side', 'world'],
   effect: ['effects'],
@@ -381,6 +391,8 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
     [height, resize] = field('height', 64),
     [colors, limit] = field('colors', 40),
     [key, bg] = field('key', 'auto')
+  const [idle, setIdle] = field('idle', baseIdle)
+  const [small, setSmall] = field('small', '')
   const [ramp, setRamp] = field('ramp', ''),
     [unpremultiply, correct] = field('unpremultiply', false)
   const [tween, between] = field('tween', false),
@@ -396,6 +408,11 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
   const [grip, grasp] = field('grip', ''),
     [box, mark] = field<number[]>('box', []),
     [hands, retouch] = field('hands', false)
+  const [split, setSplit] = field('split', 0)
+  const [smooth, setSmooth] = field('smooth', false)
+  const [waterSpeed, setWaterSpeed] = field('speed', 1)
+  const [waves, setWaves] = field('waves', 1)
+  const [flow, setFlow] = field('flow', 'east')
   const [terrain, draw] = field('terrain', '.'.repeat(37) + 's' + '.'.repeat(19) + 'e' + '.'.repeat(38))
   const [ai, paint] = field('ai', !!(draft?.image || draft?.prompt)),
     [prior, usePrior] = field('prior', draft?.reference || '')
@@ -410,30 +427,35 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
   const optional = ['directions', 'turn', 'props'].includes(tool)
   const codex = optional
     ? ai
-    : tool === 'paint' ||
+    : (tool === 'idle' && idle.mode !== 'local') ||
+      tool === 'paint' ||
       tool === 'styles' ||
       tool === 'side' ||
       (tool === 'refine' && (tween || !!fix.trim()))
   const requests =
-    tool === 'side'
-      ? shines.trim()
-        ? 2
-        : 1
-      : tool === 'directions'
-        ? mirror
-          ? 4
-          : 5
-        : tool === 'styles'
-          ? lines(styles).length
-          : tool === 'paint'
-            ? hands
-              ? 3
-              : 2
-            : tool === 'refine'
-              ? Number(tween) + Number(!!fix.trim())
-              : 1
+    tool === 'idle'
+      ? idle.mode === 'act'
+        ? 4
+        : 2
+      : tool === 'side'
+        ? shines.trim()
+          ? 2
+          : 1
+        : tool === 'directions'
+          ? mirror
+            ? 4
+            : 5
+          : tool === 'styles'
+            ? lines(styles).length
+            : tool === 'paint'
+              ? hands
+                ? 3
+                : 2
+              : tool === 'refine'
+                ? Number(tween) + Number(!!fix.trim())
+                : 1
   const required =
-    ['paint', 'walk', 'world', 'edit', 'matte', 'side', 'effects'].includes(tool) ||
+    ['idle', 'paint', 'walk', 'world', 'edit', 'matte', 'side', 'effects'].includes(tool) ||
     (tool === 'props' && !codex)
   const canUpload = required || (codex && tool !== 'refine')
   const playback = tool === 'effects' || kind === 'animation' || tool === 'turn'
@@ -451,6 +473,7 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
   function upload(file?: File | Asset) {
     return picture.read(file, (data) => {
       setURL(data)
+      if (tool === 'idle') setIdle({ ...idle, regions: [] })
       saveId(file instanceof File ? '' : file?.id || '')
       change([])
       mark([])
@@ -474,6 +497,12 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
     if (tool === 'walk' && (w % 2 || Math.max(w, h) > 1024))
       return '请上传两格等宽图片，宽度必须为偶数且最长边不超过 1024 像素。'
     if (tool === 'matte' && Math.max(w, h) > 4096) return '请先将原图缩小至最长边 4096 像素以内。'
+    if (tool === 'idle') {
+      if (idle.mode === 'act' && !idle.act.trim()) return '请填写特殊动作。'
+      if (!idle.head && idle.regions.some((p) => p.role === 'eye')) return '眨眼需要开启面部锁定。'
+      if (idle.mode === 'rigid' && idle.regions.some((p) => ['hair', 'cape', 'tail'].includes(p.role)))
+        return '刚性模式请移除摆动区域，改用独立部件。'
+    }
     if (tool === 'world') return mapIssue(terrain, 12)
     if (
       ['effects', 'props'].includes(tool) &&
@@ -491,11 +520,11 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
         '网格共 ' + rows * cols + ' 格，已填 ' + lines(labels).length + ' 个名称，请每格填写一个或全部留空。'
       )
     if (
-      ['paint', 'matte'].includes(tool) &&
+      ['paint', 'matte', 'idle'].includes(tool) &&
       pixels &&
-      (!Number.isInteger(height) || height < 24 || height > 128)
+      (!Number.isInteger(height) || height < 24 || height > 192)
     )
-      return '角色高度应为 24 至 128 的整数，请在专业模式调整。'
+      return '角色高度应为 24 至 192 的整数，请在专业模式调整。'
     if (tool === 'paint') {
       if (!prompt.trim() || lines(keys).length !== 6)
         return '请填写动作描述和 6 个关键姿势，当前 ' + lines(keys).length + ' 个。'
@@ -524,12 +553,14 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
     warn('')
     try {
       const settings = {
+        idle: { idle, small, key, height, colors },
         directions: { color, mirror },
         turn: { color, form, angles },
         props: { rows, cols, labels: lines(labels), colors },
         effects: { rows, cols, ramp, unpremultiply },
         matte: { pixels, key, height, colors },
         paint: {
+          small,
           poses: lines(keys),
           loop,
           key,
@@ -540,7 +571,7 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
         },
         refine: { tween, fix, frame },
         styles: { view, styles: lines(styles) },
-        world: { terrain },
+        world: { terrain, split, smooth, speed: waterSpeed, waves, flow },
         side: { foreground, shines, key },
         walk: {},
         edit: { dots },
@@ -647,8 +678,96 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
             )}
           </div>
         )}
+        {tool === 'idle' && (
+          <>
+            {ctx.presets.some((p) => p.kind === 'profile') && (
+              <label>
+                角色档案
+                <select
+                  value={assetId}
+                  onChange={(e) => void upload(ctx.assets.find((a) => a.id === e.target.value))}
+                >
+                  <option value="">选用档案原画</option>
+                  {ctx.presets
+                    .filter((p) => p.kind === 'profile' && ctx.assets.some((a) => a.id === p.reference))
+                    .map((p) => (
+                      <option key={p.id} value={p.reference}>
+                        {p.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
+            <IdleEditor
+              user={ctx.userId}
+              key={assetId}
+              url={url}
+              settings={idle}
+              change={setIdle}
+              recipe={{ tool, idle, key, height, colors, codex }}
+            />
+            {codex && (
+              <label>
+                呼吸幅度
+                <input
+                  value={small}
+                  maxLength={160}
+                  placeholder="默认头部下沉四分之一个头高"
+                  onChange={(e) => setSmall(e.target.value)}
+                />
+              </label>
+            )}
+          </>
+        )}
         {tool === 'edit' && url && <Pixels key={url} url={url} dots={dots} change={change} />}
-        {tool === 'world' && url && <Terrain url={url} grid={terrain} change={draw} />}
+        {tool === 'world' && url && (
+          <>
+            <Terrain url={url} grid={terrain} change={draw} />
+            {terrain.includes('w') && (
+              <>
+                <h3>水面环境</h3>
+                <label className="row">
+                  <input type="checkbox" checked={smooth} onChange={(e) => setSmooth(e.target.checked)} />
+                  平滑水面
+                </label>
+                <label>
+                  水流方向
+                  <select value={flow} onChange={(e) => setFlow(e.target.value)}>
+                    <option value="still">静水</option>
+                    <option value="east">向右</option>
+                    <option value="west">向左</option>
+                    <option value="north">向上</option>
+                    <option value="south">向下</option>
+                  </select>
+                </label>
+                <label>
+                  流速 · {waterSpeed}×
+                  <input
+                    type="range"
+                    min="0"
+                    max="3"
+                    step="0.1"
+                    value={waterSpeed}
+                    onChange={(e) => setWaterSpeed(+e.target.value)}
+                  />
+                </label>
+                <label>
+                  波幅 · {waves}×
+                  <input
+                    type="range"
+                    min="0"
+                    max="2"
+                    step="0.1"
+                    value={waves}
+                    onChange={(e) => setWaves(+e.target.value)}
+                  />
+                </label>
+                <small>水域阻挡角色。动态效果在试玩网页中呈现，引擎包保留静态地面、碰撞和水域数据。</small>
+              </>
+            )}
+            <Rooms key={terrain + split} cells={terrain} size="768x512" split={split} set={setSplit} />
+          </>
+        )}
         {tool === 'side' && (
           <>
             <label>
@@ -721,6 +840,16 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
         )}
         {tool === 'paint' && (
           <>
+            <label>
+              动作幅度（可选）
+              <input
+                maxLength={160}
+                value={small}
+                onChange={(e) => setSmall(e.target.value)}
+                placeholder="例如，头部只下沉眼睛到下巴的距离"
+              />
+              <small>适用于保持站姿的微动。留空使用常规动作。</small>
+            </label>
             <label>
               六个关键姿势，每行一个
               <textarea rows={6} value={keys} onChange={(e) => setKeys(e.target.value)} />
@@ -857,7 +986,7 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
             同时生成像素角色
           </label>
         )}
-        {['matte', 'paint', 'side'].includes(tool) && (
+        {['matte', 'paint', 'side', 'idle'].includes(tool) && (
           <div className="row">
             <label className="grow">
               背景色
@@ -873,7 +1002,7 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
                 <input
                   type="number"
                   min="24"
-                  max="128"
+                  max="192"
                   value={height}
                   onChange={(e) => resize(+e.target.value)}
                 />
@@ -881,7 +1010,7 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
             )}
           </div>
         )}
-        {pro && pixels && ['paint', 'props', 'matte'].includes(tool) && (
+        {pro && pixels && ['paint', 'props', 'matte', 'idle'].includes(tool) && (
           <label>
             色板上限 · {colors} 色
             <input
@@ -894,7 +1023,7 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
             />
           </label>
         )}
-        {pro && playback && (
+        {pro && playback && tool !== 'idle' && (
           <label>
             预览帧率 · {fps} FPS
             <input type="range" min="4" max="24" value={fps} onChange={(e) => speed(+e.target.value)} />
@@ -908,7 +1037,12 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
         <Preflight
           issue={issue}
           error={error}
-          output={title + ' · ' + (playback ? fps + ' FPS · ' : '') + '图片与资源包'}
+          output={
+            title +
+            ' · ' +
+            (tool === 'idle' ? idle.period / 1000 + ' 秒 / 呼吸 · ' : playback ? fps + ' FPS · ' : '') +
+            '图片与资源包'
+          }
         />
         {codex && !connected && (
           <button className="link" onClick={() => ctx.go('models')}>
@@ -940,6 +1074,20 @@ function Order({ ctx, tool, editor }: { ctx: Context; tool: Tool; editor: DraftF
         {url && ['props', 'effects', 'walk'].includes(tool) && (
           <LiveView url={url} cols={tool === 'walk' ? 2 : cols} rows={tool === 'walk' ? 1 : rows} />
         )}
+        {tool === 'idle' &&
+          recent[0]?.status === 'done' &&
+          recent[0].packaged &&
+          ctx.assets.some((a) => a.id === recent[0].asset) && (
+            <section className="panel stack compact">
+              <h3>原角色与待机动画</h3>
+              <img
+                style={{ width: '100%', imageRendering: 'pixelated' }}
+                alt="原角色与待机动画对比"
+                src={api('idle-preview/' + recent[0].id)}
+              />
+              <small>左侧为原角色。请检查右侧动作中的脚底、脸部和循环接缝。</small>
+            </section>
+          )}
         <section className="panel stack">
           <div className="row between">
             <h3>最近制作</h3>

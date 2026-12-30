@@ -43,10 +43,12 @@ import {
   file,
   clock,
   dataURL,
+  download,
   request,
 } from './core'
 import { Bundle, Models } from './Production'
 import { Generate, Queue } from './Generate'
+import { MotionReport } from './Timing'
 import { Tools } from './Tools'
 import './style.css'
 import './production.css'
@@ -63,7 +65,11 @@ function Details({ ctx, a, close }: { ctx: Context; a: Asset; close: () => void 
     <Dialog wide title={a.name} close={close}>
       <div className="details">
         <div className="checked">
-          <img src={file(a)} alt={a.name} />
+          {job?.tool === 'idle' && job.packaged ? (
+            <img src={api('idle-preview/' + job.id)} alt="原角色与待机动画对比" />
+          ) : (
+            <img src={file(a)} alt={a.name} />
+          )}
         </div>
         <div className="stack">
           <div className="row between">
@@ -111,6 +117,7 @@ function Details({ ctx, a, close }: { ctx: Context; a: Asset; close: () => void 
             </>
           )}
           {job && <Bundle ctx={ctx} job={job} />}
+          {a.count > 1 && <MotionReport key={a.id} asset={a} />}
           <AssetLinks ctx={ctx} a={a} />
           <NextSteps ctx={ctx} a={a} job={job} />
           <AssetFeedback key={a.id} ctx={ctx} asset={a} job={job} />
@@ -135,6 +142,14 @@ function Details({ ctx, a, close }: { ctx: Context; a: Asset; close: () => void 
           </label>
           <div className="row wrap">
             <ExportPanel items={[a]} />
+            {a.count > 1 && (
+              <button
+                className="btn"
+                onClick={() => download(api('assets/' + a.id + '/gif'), a.name + '.gif')}
+              >
+                导出 GIF
+              </button>
+            )}
             <DownloadButton name={a.name + '-v' + a.version + '.png'} href={file(a)} />
             <button className="btn" onClick={() => ctx.go('process', a)}>
               图片后处理

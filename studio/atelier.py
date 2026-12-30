@@ -6,6 +6,7 @@ from typing import Literal
 
 import checkpoints
 import forge
+import idle as idle_motion
 import media
 import numpy as np
 import sprites
@@ -22,6 +23,7 @@ KINDS = {
     "turn": "item",
     "props": "item",
     "paint": "animation",
+    "idle": "animation",
     "refine": "animation",
     "walk": "animation",
     "matte": "character",
@@ -40,6 +42,7 @@ class Recipe(BaseModel):
         "turn",
         "props",
         "paint",
+        "idle",
         "refine",
         "walk",
         "matte",
@@ -50,6 +53,7 @@ class Recipe(BaseModel):
         "effects",
     ]
     codex: bool = False
+    idle: idle_motion.Settings = Field(default_factory=idle_motion.Settings)
     color: str = Field("#3387bb", pattern=r"^#[a-fA-F0-9]{6}$")
     form: Literal["chest", "bottle", "tower"] = "chest"
     angles: Literal[8, 16, 32] = 16
@@ -59,7 +63,8 @@ class Recipe(BaseModel):
     labels: list[str] = Field(default_factory=list, max_length=36)
     key: Literal["auto", "magenta", "green", "blue"] = "auto"
     pixels: bool = True
-    height: int = Field(64, ge=24, le=128)
+    height: int = Field(64, ge=24, le=192)
+    small: str = Field("", max_length=160)
     colors: int = Field(40, ge=8, le=96)
     view: Literal["above", "side", "stage"] = "above"
     styles: list[str] = Field(default_factory=list, max_length=6)
@@ -76,7 +81,12 @@ class Recipe(BaseModel):
     shines: str = Field("", max_length=250)
     poses: list[str] = Field(default_factory=list, max_length=6)
     dots: list[tuple[int, int, str]] = Field(default_factory=list, max_length=1024)
-    terrain: str = Field("", pattern=r"^(?:[.xse]{96})?$")
+    terrain: str = Field("", pattern=r"^(?:[.wxse]{96})?$")
+    split: Literal[0, 2, 4] = 0
+    smooth: bool = False
+    speed: float = Field(1, ge=0, le=3)
+    waves: float = Field(1, ge=0, le=2)
+    flow: Literal["still", "east", "west", "north", "south"] = "east"
 
 
 def normalize(spec, item):
@@ -84,7 +94,16 @@ def normalize(spec, item):
     tool = recipe.tool
     if KINDS[tool] != spec["kind"]:
         raise ValueError("工坊工具与素材类型不匹配")
-    if recipe.codex and tool not in ("paint", "refine", "styles", "props", "turn", "directions", "side"):
+    if recipe.codex and tool not in (
+        "idle",
+        "paint",
+        "refine",
+        "styles",
+        "props",
+        "turn",
+        "directions",
+        "side",
+    ):
         raise ValueError("此工具只支持本地处理")
     if not recipe.codex and tool in ("paint", "styles", "side"):
         raise ValueError("此工具需要选择 Codex")
@@ -105,6 +124,16 @@ def normalize(spec, item):
         or len(set(recipe.styles)) != len(recipe.styles)
     ):
         raise ValueError("请输入场景和 3 至 6 种不同的美术风格，每项至少 24 字")
+    if tool == "idle":
+        if recipe.codex != (recipe.idle.mode != "local"):
+            raise ValueError("待机模式与绘制方式不匹配")
+        if recipe.idle.mode == "act" and not recipe.idle.act.strip():
+            raise ValueError("请填写特殊动作")
+        if recipe.idle.mode == "rigid" and any(
+            p.role in ("hair", "cape", "tail") for p in recipe.idle.regions
+        ):
+            raise ValueError("刚性模式请将附属结构框选为独立部件")
+        spec["action"] = "待机"
     if tool == "paint" and (len(recipe.poses) != 6 or not spec["prompt"]):
         raise ValueError("请填写动作描述和六个关键姿势")
     if any(not s.strip() or len(s) > 180 for s in recipe.labels + recipe.styles + recipe.poses):
@@ -138,7 +167,7 @@ def normalize(spec, item):
 def validate_input(conn, project, spec, reference):
     recipe = Recipe.model_validate(spec["recipe"])
     if (
-        recipe.tool in ("paint", "matte", "edit", "walk", "world", "side", "effects")
+        recipe.tool in ("idle", "paint", "matte", "edit", "walk", "world", "side", "effects")
         or (not recipe.codex and recipe.tool == "props")
     ) and reference is None:
         raise ValueError("请上传素材或从素材库选择")
@@ -256,7 +285,9 @@ class Workshop:
         body["moves"]["walk"]["beat"] = round(60 / self.spec["fps"])
         plan = forge.write(self.dest / "body.json", body)
         drawings = []
-        sides = ["s", "se", "e", "ne", "n"] if self.r.mirror else ["s", "se", "e", "ne", "n", "nw", "w", "sw"]
+        sides = (
+            ["s", "se", "e", "ne", "n"] if self.r.mirror else ["s", "se", "e", "ne", "n", "nw", "w", "sw"]
+        )
         for i, pair in enumerate([[], *(sides[j : j + 2] for j in range(0, len(sides), 2))]):
             name = "-".join(pair) or "stand"
             self.stage("八方向 · " + name)
@@ -503,9 +534,18 @@ class Workshop:
         )
         return frames(dest)
 
-    def motion_sheet(self, sheet):
-        folder = self.dest / "drawings"
-        ask = self.out / ("ask-" + sheet)
+    def idle(self):
+        idle_motion.build(self, run)
+        folder = self.dest / "motion"
+        files = sorted((folder / "clean").glob("*.png"))
+        if len(files) > 256:
+            raise ValueError("帧数过多，请缩短待机周期")
+        cols = next(n for n in (6, 8, 16) if ((len(files) + n - 1) // n) * n <= 256)
+        return media.pack([raster(p) for p in files], cols)
+
+    def motion_sheet(self, sheet, folder=None, prefix=""):
+        folder = folder or (self.dest / "drawings")
+        ask = self.out / (prefix + "ask-" + sheet)
         self.stage(
             {"k": "编排关键姿势", "a": "对齐关键姿势", "m": "定位需修复的帧", "b": "准备帧间过渡"}[sheet]
         )
@@ -514,7 +554,17 @@ class Workshop:
         painting = self.paint_order(ask)
         self.stage("回读动作与对齐像素")
         self.collect(
-            run(SPRITE, "painted_motion", "read", folder / sheet, *plan, "--ask", ask, "--painting", painting)
+            run(
+                SPRITE,
+                "painted_motion",
+                "read",
+                folder / sheet,
+                *plan,
+                "--ask",
+                ask,
+                "--painting",
+                painting,
+            )
         )
 
     def join(self):
@@ -565,6 +615,8 @@ class Workshop:
             "order": " ".join(f"a{i}:{ticks}" for i in range(1, 7)),
             "keys": self.r.poses,
         }
+        if self.r.small.strip():
+            move["small"] = self.r.small.strip()
         marks = {}
         if self.r.hand:
             l, t, r, b = self.bounds
@@ -613,13 +665,16 @@ class Workshop:
             pairs = list(zip(names, names[1:] + (names[:1] if move["loop"] else [])))
             plan["sheets"]["b"] = {
                 "between": [
-                    {"from": a, "to": b, "say": "follow the arc of the movement naturally"} for a, b in pairs
+                    {"from": a, "to": b, "say": "follow the arc of the movement naturally"}
+                    for a, b in pairs
                 ]
             }
             forge.write(path, plan)
             self.motion_sheet("b")
             names = [
-                n for i, name in enumerate(names) for n in ([name, f"b{i + 1}"] if i < len(pairs) else [name])
+                n
+                for i, name in enumerate(names)
+                for n in ([name, f"b{i + 1}"] if i < len(pairs) else [name])
             ]
         move["order"] = " ".join(f"{n}:{round(60 / self.spec['fps'])}" for n in names)
         forge.write(path, plan)
@@ -670,11 +725,11 @@ class Workshop:
 
         land = []
         for i, cell in enumerate(grid):
-            if cell == "x":
+            if cell in "xw":
                 x, y = i % 12 * 40, i // 12 * 40
                 land.append(
                     {
-                        "kind": "wall",
+                        "kind": "wall" if cell == "x" else "lake",
                         "smooth": False,
                         "area": [[x, y], [x + 40, y], [x + 40, y + 40], [x, y + 40]],
                     }
@@ -700,8 +755,17 @@ class Workshop:
                 "figures": {"hero": {"set": "figure", "speed": 78}},
             },
         )
+        if "w" in grid:
+            self.stage("生成水面与流向数据")
+            data = forge.load(plan)
+            data["water"] = world.surface(ground, grid, self.r, self.dest)
+            data["kinds"]["lake"] = {"liquid": True}
+            forge.write(plan, data)
         args = ["--map", plan, "--ground", self.dest, "--things", self.dest]
-        self.collect(run(MAP, "top_down", "pack", self.dest / "world", *args))
+        report = run(MAP, "top_down", "pack", self.dest / "world", *args)
+        self.collect(report)
+        for problem in report.get("problems", []):
+            self.warnings.append({"id": "map_walk", "status": "fail", "value": problem})
         self.stage("导出地图和可试玩页面")
         self.collect(run(MAP, "top_down", "bundle", self.dest / "bundle", *args))
         (self.dest / "preview").mkdir()
@@ -714,7 +778,10 @@ class Workshop:
             "--output",
             self.dest / "preview/preview.html",
         )
-        return single(self.dest / "ground.png")
+        if self.r.split:
+            self.stage("导出分块与通道检查")
+            world.chunks(grid, 12, 40, self.r.split, self.dest, raster(self.dest / "bundle/ground.png"))
+        return single(self.dest / ("world/world-map.png" if "w" in grid else "ground.png"))
 
 
 def build(root, project, spec, out, deliver, stage):
@@ -725,7 +792,13 @@ def build(root, project, spec, out, deliver, stage):
         result = getattr(w, r.tool)(source_folder(root, project, r.source))
     else:
         result = getattr(w, r.tool)()
-    native = {"turn": "turn", "directions": "figure", "paint": "motion", "refine": "motion"}.get(r.tool)
+    native = {
+        "turn": "turn",
+        "directions": "figure",
+        "paint": "motion",
+        "refine": "motion",
+        "idle": "motion",
+    }.get(r.tool)
     if native:
         stage("导出 Aseprite 与 Godot 动画")
         forge.run(

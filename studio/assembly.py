@@ -180,9 +180,10 @@ def parse(conn, project, raw):
         raise ValueError("无法解析表格，请使用模板填写") from e
 
 
-def execute(recipe, result, fps):
+def execute(recipe, result, fps, track=None):
     im, cols, rows, count = result
     if "slice" in recipe["steps"]:
+        track = None
         cols, rows = recipe["cols"], recipe["rows"]
         if im.width % cols or im.height % rows:
             raise ValueError("切图行列须能整除原图")
@@ -217,5 +218,7 @@ def execute(recipe, result, fps):
                 for f in frames
             ]
     packed, c, r, n = media.pack(frames, cols)
-    data, mime = media.export(packed, {"op": recipe["output"], "cols": c, "rows": r, "count": n, "fps": fps})
+    data, mime = media.export(
+        packed, {"op": recipe["output"], "cols": c, "rows": r, "count": n, "fps": fps, "timing": track}
+    )
     return packed, data, mime

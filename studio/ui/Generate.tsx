@@ -1,3 +1,4 @@
+import { Rooms } from './Rooms'
 import { ParticlePreview } from './LiveView'
 import { Activity, TaskActions } from './Activity'
 import { useDrafts, type Form } from './Drafts'
@@ -55,6 +56,7 @@ export function Generate({ ctx, page, form }: { ctx: Context; page: string; form
     'fxMode',
     (page === 'effect' && draft?.mode) || catalog?.defaults.effects || 'sequence',
   )
+  const [playback, setPlayback] = field('playback', 'auto')
   const [fps, setFps] = field('fps', draft?.fps || catalog?.defaults.fps || 10)
   const [color, setColor] = field('color', '#fe7b38')
   const [intensity, setIntensity] = field('intensity', 16)
@@ -65,6 +67,7 @@ export function Generate({ ctx, page, form }: { ctx: Context; page: string; form
   const [video, setVideo] = field('video', '')
   const [fileName, setFileName] = field('fileName', '')
   const [selected, setSelected] = field('selected', [draft?.action || '待机'])
+  const [split, setSplit] = field('split', oldMap?.split || 0)
   const [cells, setCells] = field('cells', draft?.cells || oldMap?.cells || '')
   const [layoutSize, setLayoutSize] = field(
     'layoutSize',
@@ -184,6 +187,8 @@ export function Generate({ ctx, page, form }: { ctx: Context; page: string; form
     if (has('animation') && !selected.length) return '请至少选择一个动作。'
     if (has('animation') && !clip && !reference && !options.profile && !has('character'))
       return '请上传角色全身图，或选择角色档案' + (batch ? '、勾选同批角色。' : '。')
+    if (has('animation') && playback === 'pingpong' && selected.some((a) => a !== '待机'))
+      return '往返播放仅支持待机，请调整动作或播放模式。'
     if (!count) return '请至少选择一种素材。'
     if (localMap && !reference) return '请上传地图底图，或从素材库选择。'
     if (calls && !prompt.trim() && !reference && !options.prompt && !options.style) {
@@ -281,9 +286,11 @@ export function Generate({ ctx, page, form }: { ctx: Context; page: string; form
         color,
         intensity,
         keyMode,
+        playback: kind === 'animation' ? playback : 'auto',
         findCycle: cycle,
         style,
         view: itemView,
+        split: kind === 'scene' && map ? split : 0,
         cells: kind === 'scene' && map ? terrain : undefined,
         size: batch ? (kind === 'scene' ? '1536x1024' : '1024x1024') : size,
       }
@@ -609,6 +616,20 @@ export function Generate({ ctx, page, form }: { ctx: Context; page: string; form
               )}
             </div>
           )}
+          {has('animation') && (
+            <label>
+              播放模式
+              <select value={playback} onChange={(e) => setPlayback(e.target.value)}>
+                <option value="auto">跟随动作</option>
+                <option value="cycle">循环</option>
+                <option value="oneshot">单次 · 停在末帧</option>
+                <option value="pingpong" disabled={selected.some((a) => a !== '待机')}>
+                  往返 · 仅待机
+                </option>
+              </select>
+              {playback === 'pingpong' && <small>使用完整片段，折返时不重复首尾帧。</small>}
+            </label>
+          )}
           {pro && (has('animation') || (has('effect') && fxMode === 'sequence')) && (
             <Fps value={fps} set={setFps} />
           )}
@@ -754,6 +775,11 @@ export function Generate({ ctx, page, form }: { ctx: Context; page: string; form
           </div>
           {particle && <ParticlePreview view={view} prompt={prompt} color={color} intensity={intensity} />}
           {map && (
+            <div className="panel">
+              <Rooms key={terrain + split} cells={terrain} size={mapSize} split={split} set={setSplit} />
+            </div>
+          )}
+          {map && (
             <Board
               size={mapSize}
               cells={terrain}
@@ -771,7 +797,7 @@ export function Generate({ ctx, page, form }: { ctx: Context; page: string; form
               {batch
                 ? '同一主题下生成角色、动作和其他素材。所有任务完成后，可在任务队列下载整套资源。'
                 : animation
-                  ? '待机、行走和奔跑按循环处理，跳跃、施法和受击按单次动作处理。可选择图片序列、付费图生视频或本地视频，生成图集、GIF、WebM 和引擎清单。请检查帧间连贯性。'
+                  ? '默认循环播放待机、行走和奔跑，跳跃、施法和受击默认单次播放。可选择图片序列、付费图生视频或本地视频，生成图集、GIF、WebM 和引擎清单。请检查帧间连贯性。'
                   : map
                     ? '按网格拆分地面、道路、水域和障碍。导出分层 PNG、碰撞和导航、Tiled、Godot、LDtk 与可试玩网页。请核对画面与格子是否吻合。'
                     : page === 'scene' && view === '无缝地形'

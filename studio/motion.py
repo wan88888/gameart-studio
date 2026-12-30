@@ -31,7 +31,9 @@ def fx_recipe(spec):
     color = ImageColor.getrgb(spec["color"])
 
     def mix(target, amount):
-        return "#{:02x}{:02x}{:02x}".format(*tuple(round(c * (1 - amount) + target * amount) for c in color))
+        return "#{:02x}{:02x}{:02x}".format(
+            *tuple(round(c * (1 - amount) + target * amount) for c in color)
+        )
 
     palette = {"core": "#ffffff", "light": mix(255, 0.5), "main": spec["color"], "edge": mix(0, 0.42)}
     count = spec["intensity"]
@@ -226,7 +228,12 @@ def package(frames, spec, out):
         f.save(src / f"clean_{i:04}.png")
     policy = "cycle" if loop else "oneshot"
     geometry = []
-    if not effect:
+    plate = local and spec.get("keyMode") == "none"
+    if plate:
+        # A retained background is a complete plate. The sprite finisher requires transparency.
+        width, height = frames[0].size
+        geometry = ["--source-size", f"{width},{height}", "--source-anchor", f"{width / 2},{height}"]
+    elif not effect:
         lock = []
         if local and (out / "registered").exists():
             lock = ["--colour-lock", src / "clean_0000.png"]
@@ -278,7 +285,7 @@ def package(frames, spec, out):
             "--source-anchor",
             ",".join(map(str, report["anchor"])),
         ]
-    if not code:
+    if not code and not plate:
         run(
             SPRITE,
             "sheet_qc",
@@ -293,7 +300,10 @@ def package(frames, spec, out):
             out / "checks",
         )
     timing = out / "timing"
-    if local and spec.get("findCycle") and loop:
+    if spec.get("playback", "auto") != "auto":
+        policy = spec["playback"]
+        loop = policy != "oneshot"
+    if local and spec.get("findCycle") and loop and policy == "cycle":
         opts = ["--kind", "idle"] if action == "idle" else ["--kind", "gait", "--state", action]
         run(
             VIDEO,

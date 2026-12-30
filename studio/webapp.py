@@ -10,6 +10,7 @@ import tempfile
 import threading
 import webbrowser
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated, Literal
 
 import access
@@ -17,6 +18,7 @@ import assembly
 import atelier
 import delivery
 import forge
+import idle
 import jobs as orders
 import media
 import playmix
@@ -24,7 +26,9 @@ import production
 import providers
 import server
 import storage
+import timing
 import uvicorn
+import world
 from contracts import JobStatus, LoginResponse, SaveAsset, Submission
 from database import (
     assets,
@@ -314,6 +318,7 @@ def job_info(row):
             )
         },
         "timeline": json.loads(row["timeline"] or "[]"),
+        "split": spec.get("split", 0),
         "tool": spec.get("recipe", {}).get("tool", ""),
         "verdict": json.loads(row["review"] or "{}").get("verdict"),
         "packaged": int(bool(row["product"])),
@@ -428,7 +433,9 @@ def source_video(uid: str, project: Project):
 
 def get_job(project, uid):
     with server.db() as conn:
-        row = conn.execute(select(jobs).where(jobs.c.id == uid, jobs.c.project == project)).mappings().first()
+        row = (
+            conn.execute(select(jobs).where(jobs.c.id == uid, jobs.c.project == project)).mappings().first()
+        )
         if not row:
             raise HTTPException(404, "任务不存在")
         return row
@@ -600,8 +607,10 @@ class Item(BaseModel):
     imageModel: str | None = None
     videoModel: str | None = None
     keyMode: str | None = None
+    playback: Literal["auto", "cycle", "oneshot", "pingpong"] = "auto"
     findCycle: bool = False
     cells: str | None = None
+    split: Literal[0, 2, 4] = 0
     intensity: int | None = None
     color: str | None = None
 
@@ -707,11 +716,87 @@ def effect_preview(body: EffectSample, user: User):
         return {"source": server.as_url(media.png(image)), "cols": cols, "rows": rows, "count": count}
 
 
+class ChunkPreview(BaseModel):
+    cells: str = Field(max_length=576)
+    size: Literal["768x512", "1024x1024", "1536x1024", "1024x1536"]
+    split: Literal[2, 4]
+
+
+@app.post("/api/check-rooms")
+def check_rooms(body: ChunkPreview, user: User):
+    with TOOLS, tempfile.TemporaryDirectory() as tmp:
+        w, _, grid = world.layout(body.size, body.cells.replace("x", "b").replace(".", "g"))
+        root = Path(tmp)
+        report = world.chunks(grid, w, 40 if w == 12 else 64, body.split, root)
+        image = root / "rooms/quality/chunk-debug.png"
+        return {
+            "image": server.as_url(image.read_bytes()),
+            **{k: report[k] for k in ("status", "placed", "problems", "warnings")},
+        }
+
+
+class PartPreview(BaseModel):
+    source: str
+    recipe: atelier.Recipe
+
+
+@app.post("/api/idle-parts")
+def preview_parts(body: PartPreview, user: User):
+    if body.recipe.tool != "idle":
+        raise ValueError("请选择动态待机")
+    with TOOLS, tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        media.read(media.decode(body.source)).save(root / "reference.png")
+        w = atelier.Workshop({"recipe": body.recipe.model_dump(), "fps": 10}, root, root, lambda *_: None)
+        idle.prepare(w, atelier.run)
+        return {"image": server.as_url((root / "parts/parts.png").read_bytes())}
+
+
 @app.post("/api/tool")
 def tool(body: dict, user: User):
     with TOOLS:
         im, cols, rows, count = media.tool(body)
         return {"source": server.as_url(media.png(im)), "cols": cols, "rows": rows, "count": count}
+
+
+@app.get("/api/idle-preview/{uid}", response_class=FileResponse)
+def idle_preview(uid: str, project: Project):
+    job = get_job(project, uid)
+    if not job["product"] or json.loads(job["spec"]).get("recipe", {}).get("tool") != "idle":
+        raise HTTPException(404, "待机预览不存在")
+    with server.db() as conn:
+        production.asset_row(conn, project, job["asset"])
+    return FileResponse(
+        storage.cached(server.DATA, server.DATA / job["product"] / "motion/look.webp"),
+        media_type="image/webp",
+    )
+
+
+@app.get("/api/assets/{uid}/gif", response_class=Response)
+def asset_gif(uid: str, project: Project):
+    with server.db() as conn:
+        asset = production.asset_row(conn, project, uid)
+    with TOOLS:
+        image = media.read(storage.cached(server.DATA, server.DATA / (uid + ".png")).read_bytes())
+        data, mime = media.export(image, {**asset, "op": "gif"})
+        return Response(data, media_type=mime)
+
+
+@app.get("/api/assets/{uid}/motion")
+def motion_report(uid: str, project: Project):
+    with server.db() as conn:
+        a = production.asset_row(conn, project, uid)
+    if a["count"] < 2:
+        raise ValueError("请先选择多帧素材")
+    with TOOLS:
+        image = media.read(storage.cached(server.DATA, server.DATA / (uid + ".png")).read_bytes())
+        frames = media.slices(image, a["cols"], a["rows"], a["count"])
+        track = timing.normalize(a["timing"], a["count"], a["fps"])
+        order = timing.sequence(track)
+        facts, heat = timing.measure(
+            [frames[i] for i in order], {"durationsMs": [track["durationsMs"][i] for i in order]}
+        )
+        return {"facts": facts, "image": server.as_url(heat)}
 
 
 @app.post("/api/export", response_class=Response)
@@ -766,10 +851,14 @@ def save_preset(body: production.Recipe, project: Project):
 def change_preset(uid: str, body: EntryAction, project: Project):
     with server.db(True) as conn:
         query = (
-            presets.delete() if body.action == "delete" else presets.update().values(star=1 - presets.c.star)
+            presets.delete()
+            if body.action == "delete"
+            else presets.update().values(star=1 - presets.c.star)
         )
         if not conn.execute(
-            query.where(presets.c.id == uid, presets.c.version == body.version, presets.c.project == project)
+            query.where(
+                presets.c.id == uid, presets.c.version == body.version, presets.c.project == project
+            )
         ).rowcount:
             raise ValueError("模板已更新，请刷新")
         return {}
@@ -838,7 +927,9 @@ def flow_export(body: RunFlow, project: Project):
         if not flow:
             raise ValueError("请选择有效的工作流")
         image = media.read(storage.cached(server.DATA, server.DATA / (a["id"] + ".png")).read_bytes())
-        _, data, mime = assembly.execute(flow, (image, a["cols"], a["rows"], a["count"]), a["fps"])
+        _, data, mime = assembly.execute(
+            flow, (image, a["cols"], a["rows"], a["count"]), a["fps"], a["timing"]
+        )
         return Response(data, media_type=mime)
 
 
@@ -879,12 +970,16 @@ def mix_manifest(project: str, auth: Annotated[HTTPAuthorizationCredentials | No
 
 
 @app.get("/api/playmix/{project}/files/{uid}.png", response_class=FileResponse)
-def mix_image(project: str, uid: str, auth: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
+def mix_image(
+    project: str, uid: str, auth: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
+):
     with server.db() as conn:
         playmix.authorize(conn, project, auth)
         if uid not in playmix.released(conn, project):
             raise HTTPException(404, "版本未发布")
-        return FileResponse(storage.cached(server.DATA, server.DATA / (uid + ".png")), media_type="image/png")
+        return FileResponse(
+            storage.cached(server.DATA, server.DATA / (uid + ".png")), media_type="image/png"
+        )
 
 
 @app.get("/api/playmix/{project}/directions/{uid}/{name}", response_class=FileResponse)
@@ -974,6 +1069,7 @@ def restore_version(uid: str, project: Project, user: User):
             prompt=a["prompt"],
             source="restore",
             fps=a["fps"],
+            track=a["timing"],
             project=project,
             author=user["name"],
             origin=uid,
@@ -1025,6 +1121,7 @@ def repair_frame(uid: str, body: Repair, project: Project, user: User):
             prompt=a["prompt"],
             source="repair",
             fps=a["fps"],
+            track=a["timing"],
             project=project,
             author=user["name"],
             origin=uid,
@@ -1078,7 +1175,9 @@ def settings_for_edit(uid: str, project: Project):
             production.asset_row(conn, project, row["asset"])
     info = job_info(row)
     fields = {
-        k: spec[k] for k in ("fps", "color", "intensity", "imageModel", "videoModel", "keyMode") if k in spec
+        k: spec[k]
+        for k in ("fps", "split", "playback", "color", "intensity", "imageModel", "videoModel", "keyMode")
+        if k in spec
     }
     fields["cycle"] = spec.get("findCycle", False)
     if spec["mode"] == "video":

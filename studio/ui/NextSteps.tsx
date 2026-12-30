@@ -21,6 +21,7 @@ export function NextSteps({ ctx, a, job }: { ctx: Context; a: Asset; job?: Job }
   if (a.count === 1 && ['character', 'image'].includes(a.kind)) {
     workshop('八方向角色', 'directions')
     workshop('精绘动作', 'paint')
+    workshop('动态待机', 'idle')
     add('换装', 'character', { ...base, prompt: '保留人物五官、发型和比例，更换服装为' })
     add('创建角色档案', 'templates', { ...base, mode: 'profile' })
   }

@@ -134,8 +134,10 @@ export const kinds: Record<string, string> = {
   sheet: '图集',
   image: '图片',
 }
+export type Timing = { policy: 'cycle' | 'pingpong' | 'oneshot'; durationsMs: number[] }
 export type Grid = { cols: number; rows: number; count: number; fps: number }
 export type Asset = Grid & {
+  timing?: Timing | null
   folder: string
   tags: string
   author: string
@@ -171,6 +173,7 @@ export type Job = {
   view: string
   action: string
   cells: string
+  split?: number
   batch: string
   parent: string
   id: string
