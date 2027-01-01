@@ -190,6 +190,24 @@ class CreationTests(unittest.TestCase):
         self.post("export", 400, **body, timing=track, op="gif", gifScale=99)
         self.post("export", **body, timing=track, op="engine")
 
+    def test_gif_plays_and_cumulative_delays(self):
+        sheet = Image.new("RGBA", (32, 8))
+        for i, color in enumerate(("red", "blue", "green", "orange")):
+            sheet.paste(color, (8 * i, 0, 8 * (i + 1), 8))
+        stream = io.BytesIO()
+        sheet.save(stream, "PNG")
+        body = dict(source=server.as_url(stream.getvalue()), cols=4, rows=1, count=4, fps=12, op="gif")
+        track = {"policy": "cycle", "durationsMs": [85, 81, 67, 67]}
+        for plays, repeat in ((0, 0), (1, None), (2, 1), (3, 2), (100, 99)):
+            raw = self.post("export", **body, timing=track, gifPlays=plays).content
+            with Image.open(io.BytesIO(raw)) as gif:
+                self.assertEqual(gif.info.get("loop"), repeat)
+                delays = []
+                for i in range(gif.n_frames):
+                    gif.seek(i)
+                    delays.append(gif.info["duration"])
+                self.assertEqual(delays, [90, 80, 60, 70])
+
     def test_disconnected_rooms(self):
         grid = "se" + "." * 94
         good = self.post("check-rooms", cells=grid, size="768x512", split=2).json()

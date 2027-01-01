@@ -66,6 +66,8 @@ class ModelTests(unittest.TestCase):
                 "estimateUsd": 0.4,
                 "sha256": hashlib.sha256(result.read_bytes()).hexdigest(),
             }
+            if data["model"] == forge.OMNI:
+                receipt["crop"] = {"x": 0.05, "y": 0, "width": 0.9, "height": 1}
             return subprocess.CompletedProcess(cmd, 0, json.dumps(receipt), "")
 
         return patch("subprocess.run", side_effect=fake)
@@ -139,6 +141,58 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(preview.headers["content-type"], "video/mp4")
         self.assertGreater(len(preview.content), 1000)
         self.assertTrue((next((self.root / uid).glob("*/deliver/engine/verify-qa.json"))).is_file())
+
+    def test_omni_explicit_selection_and_retry(self):
+        self.configure("gemini", 2)
+        model = forge.OMNI
+        defaults = self.api.get("/api/models").json()["defaults"]
+        self.assertEqual(defaults["videoModel"], "sprite")
+        self.assertEqual(
+            self.api.post("/api/preferences", json={**defaults, "videoModel": model}).status_code, 400
+        )
+        options = {"seconds": 6, "resolution": "1080p", "pin": True}
+        item = dict(kind="animation", size="1536x1024", action="奔跑", fps=20, videoModel=model, omni=options)
+        ref = forge.ROOT / "src/v040/aria-master.png"
+        body = dict(items=[item], reference=server.as_url(ref.read_bytes()))
+        self.assertEqual(self.api.post("/api/generate", json=body).status_code, 400)
+        body["paidModels"] = [model]
+        for change in ({"omni": dict(options, seconds=11)}, {"videoModel": VIDEO}):
+            invalid = {**body, "items": [{**item, **change}]}
+            self.assertEqual(self.api.post("/api/generate", json=invalid).status_code, 400)
+        uid = self.api.post("/api/generate", json=body).json()["ids"][0]
+        fields = self.api.get(f"/api/jobs/{uid}/settings").json()["fields"]
+        self.assertEqual(fields["omni"], options)
+        self.assertEqual(fields["fps"], 10)
+        with patch("providers.route", side_effect=ValueError("offline")), patch("traceback.print_exc"):
+            server.process_next()
+        self.assertEqual(self.api.post("/api/retry", json={"id": uid}).status_code, 400)
+        self.assertEqual(self.api.post("/api/retry", json={"id": uid, "paidModels": [model]}).status_code, 200)
+        with (
+            self.mock_transport(forge.ROOT / "src/video2dsprite-ryo/run-6s.mp4") as runner,
+            patch("forge.image", side_effect=AssertionError),
+        ):
+            server.process_next()
+        job = self.api.get("/api/jobs/" + uid).json()
+        self.assertEqual(job["status"], "done", job)
+        payloads = [json.loads(c.kwargs["input"]) for c in runner.call_args_list
+                    if c.args and len(c.args[0]) > 1 and str(c.args[0][1]).endswith("/paid_route.py")]
+        self.assertEqual([p["omni"] for p in payloads], [options])
+        self.assertTrue(any(c.args and "crop=iw*0.900000" in str(c.args[0]) for c in runner.call_args_list))
+        self.assertEqual(self.api.get("/api/video/" + uid).headers["content-type"], "video/mp4")
+        self.assertTrue(next((self.root / uid).glob("*/deliver/engine/verify-qa.json")).is_file())
+
+    def test_omni_native_dry_run(self):
+        (self.root / "prompt.txt").write_text("offline")
+        options = {"seconds": 6, "resolution": "1080p", "pin": True}
+        _, receipt = providers.route(
+            self.root, forge.OMNI, [forge.ROOT / "src/v040/aria-master.png"], seconds=6, omni=options, dry=True
+        )
+        self.assertEqual(receipt["route"], "api:gemini")
+        self.assertEqual(receipt["durationUsed"], 6)
+        self.assertTrue(receipt["lastFrameUsed"])
+        self.assertGreater(receipt["estimateUsd"], 0)
+        self.assertLess(receipt["crop"]["width"], 1)
+        self.assertFalse((self.root / "result").exists())
 
     def test_revoke_pending_and_retry(self):
         self.configure("openai")

@@ -204,7 +204,7 @@ def reserve(folder, model):
     return key
 
 
-def route(folder, model, refs, size="", seconds=0, dry=False):
+def route(folder, model, refs, size="", seconds=0, dry=False, omni=None):
     """Call the native route layer via a dedicated process with one provider and one model."""
     from workflows import record
 
@@ -221,6 +221,7 @@ def route(folder, model, refs, size="", seconds=0, dry=False):
         "refs": list(map(str, refs)),
         "size": size,
         "seconds": seconds,
+        "omni": omni,
         "folder": str(folder),
         "key": key,
         "dry": dry,
@@ -266,6 +267,10 @@ def route(folder, model, refs, size="", seconds=0, dry=False):
         for k in ("route", "kind", "model", "estimateUsd", "durationUsed", "lastFrameUsed")
         if k in data
     }
+    if model == forge.OMNI:
+        receipt["resolution"] = (omni or {}).get("resolution", "720p")
+        if "crop" in data:
+            receipt["crop"] = {key: data["crop"][key] for key in ("x", "y", "width", "height")}
     if dry:
         return None, receipt
     path = Path(data["artifact"]).resolve()

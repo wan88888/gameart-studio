@@ -38,6 +38,8 @@ PREFERENCES = {
 def preferences(conn, update=None):
     if update is not None:
         forge.check_models(update["imageModel"], update["videoModel"])
+        if update["videoModel"] == forge.OMNI:
+            raise ValueError("Gemini Omni 仅限本次选择，不能设为默认视频模型")
         allowed = providers.catalog(conn, "admin")
         for model in (update["imageModel"], update["videoModel"]):
             if (
@@ -73,6 +75,10 @@ def normalize(item, config):
         if kind == "animation" and mode != "video"
         else forge.MOTION_MODE
     )
+    if video == forge.OMNI and item.get("videoModel") != video:
+        raise ValueError("请为本次动画明确选择 Gemini Omni")
+    if "omni" in item and video != forge.OMNI:
+        raise ValueError("Omni 视频参数仅适用于 Gemini Omni")
     spec["videoModel"] = video
     spec["imageModel"] = (
         item.get("imageModel", config["imageModel"])
@@ -93,11 +99,20 @@ def normalize(item, config):
         if spec["action"] not in motion.ACTIONS:
             raise ValueError("请选择有效动作")
         if mode == "i2v":
-            durations = providers.choices()[spec["videoModel"]]["video"]["durations"]
+            record = providers.choices()[video]
+            durations = record["video"]["durations"]
             values = durations.get("values") or list(
                 range(durations["min"], durations["max"] + 1, durations["step"])
             )
             spec["seconds"] = min(values, key=lambda n: abs(n - 4))
+            if video == forge.OMNI:
+                options = {"seconds": 4, "resolution": "720p", "pin": False, **item.get("omni", {})}
+                if options["resolution"] not in record["video"]["resolutions"] or options["seconds"] not in values:
+                    raise ValueError("请检查 Omni 视频时长和分辨率")
+                if options["pin"] and options["seconds"] > record["last_frame_max_duration"]:
+                    raise ValueError("固定尾帧时，Omni 视频最长 10 秒")
+                spec["omni"] = options
+                spec["seconds"] = options["seconds"]
             spec["fps"] = min(spec["fps"], 64 // spec["seconds"])
         spec["playback"] = item.get("playback", "auto")
         if spec["playback"] not in ("auto", "cycle", "oneshot", "pingpong"):
@@ -369,9 +384,9 @@ def _build(root, job, spec, stage, folder, out, deliver):
         frames = motion.fx(spec, deliver)
     elif mode == "i2v":
         stage("图生视频 · " + spec["videoModel"])
-        media.generate_video(spec, out)
+        crop = media.generate_video(spec, out)
         stage("视频抽帧与抠图")
-        frames = motion.video(spec, out)
+        frames = motion.video(spec, out, crop=crop)
     elif mode == "video":
         stage("视频抽帧与抠图")
         (out / "input").hardlink_to(folder / "input")

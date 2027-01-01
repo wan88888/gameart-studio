@@ -12,6 +12,7 @@ LAUNCHER = Path.home() / ".codex/venvs/agent-sprite-forge/bin/forge-python"
 SKILLS = ROOT / "skills"
 IMAGE_MODEL = "codex-image_gen"
 MOTION_MODE = "sprite"
+OMNI = "gemini/gemini-omni-1.2-flash"
 MAP = "generate2dmap"
 VIDEO = "video2dsprite"
 
@@ -105,7 +106,7 @@ def model_catalog(connected, providers=None):
                     "label": key,
                     "enabled": enabled,
                     "providerId": provider,
-                    "notice": note,
+                    "notice": note or ("仅限本次选择" if provider + "/" + key == OMNI else ""),
                     "editOnly": record["kind"] == "image" and not record["image"]["generate"],
                     "reason": "不可用"
                     if not supported

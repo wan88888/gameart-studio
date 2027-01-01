@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { RefreshCw, Save, Download, RotateCcw, Check, ShieldCheck, LockKeyhole } from 'lucide-react'
 import { api, type Context, type Job, request, download } from './core'
 
+export const omniModel = 'gemini/gemini-omni-1.2-flash'
 export const effects = ['sequence', 'fx', 'ai']
 export const effectNames = ['AI 动态序列', '程序化粒子', 'AI 单张特效']
 export const actions = ['待机', '行走', '奔跑', '跳跃', '施法', '受击']
@@ -73,7 +74,7 @@ export function Models({ ctx }: { ctx: Context }) {
   }
   const options = (type: string) =>
     state?.models
-      .filter((m) => m.kind === type)
+      .filter((m) => m.kind === type && m.id !== omniModel)
       .map((m) => (
         <option key={m.id} value={m.id} disabled={!m.enabled && m.id !== 'codex-image_gen'}>
           {m.label}
@@ -126,7 +127,8 @@ export function Models({ ctx }: { ctx: Context }) {
             <small>
               {state.models.some((m) => m.kind === 'video' && m.enabled)
                 ? '已解锁付费图生视频。'
-                : '配置 xAI、BytePlus 或 fal.ai 密钥后可选择视频模型。'}
+                : '配置 xAI、BytePlus 或 fal.ai 密钥后可选择默认视频模型。'}
+              Gemini Omni 仅在创作页按次选择。
               {state.clip ? '本机 FFmpeg 可处理已有视频。' : '未检测到 FFmpeg，动画打包需要此工具。'}
             </small>
             <label>

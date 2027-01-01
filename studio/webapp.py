@@ -586,6 +586,12 @@ def collection(uid: str, project: Project):
     return archive(project, uid, True)
 
 
+class OmniOptions(BaseModel):
+    seconds: int = Field(4, ge=3, le=15, strict=True)
+    resolution: Literal["720p", "1080p"] = "720p"
+    pin: bool = Field(False, strict=True)
+
+
 class Item(BaseModel):
     replay: str = ""
     recipe: atelier.Recipe | None = None
@@ -606,6 +612,7 @@ class Item(BaseModel):
     action: str = ""
     imageModel: str | None = None
     videoModel: str | None = None
+    omni: OmniOptions | None = None
     keyMode: str | None = None
     playback: Literal["auto", "cycle", "oneshot", "pingpong"] = "auto"
     findCycle: bool = False
@@ -1176,7 +1183,7 @@ def settings_for_edit(uid: str, project: Project):
     info = job_info(row)
     fields = {
         k: spec[k]
-        for k in ("fps", "split", "playback", "color", "intensity", "imageModel", "videoModel", "keyMode")
+        for k in ("fps", "split", "playback", "color", "intensity", "imageModel", "videoModel", "keyMode", "omni")
         if k in spec
     }
     fields["cycle"] = spec.get("findCycle", False)

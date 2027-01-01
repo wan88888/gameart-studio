@@ -520,7 +520,7 @@ export function Tools({ ctx, page, form }: { ctx: Context; page: string; form: F
                         />
                       )}
                     </div>
-                    <small>0 次表示无限循环。GIF 按 10 毫秒取整。</small>
+                    <small>次数包含首次播放，0 表示无限循环。GIF 按累计时间取整到 10 毫秒。</small>
                   </details>
                 </div>
               )}

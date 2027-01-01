@@ -6,7 +6,7 @@ import { WorkshopLinks } from './Atelier'
 import { Preflight, useUpload, useDimensions, mapIssue, friendly } from './Preflight'
 import { PresetFields } from './Templates'
 import { styles, type Options } from './catalog'
-import { Board, Bundle, Fps, actions, defaultGrid, effects, effectNames, type Catalog } from './Production'
+import { Board, Bundle, Fps, omniModel, actions, defaultGrid, effects, effectNames, type Catalog } from './Production'
 import { useEffect, useState } from 'react'
 import {
   Check,
@@ -62,6 +62,7 @@ export function Generate({ ctx, page, form }: { ctx: Context; page: string; form
   const [intensity, setIntensity] = field('intensity', 16)
   const [imageModel, chooseImage] = field('imageModel', catalog?.defaults.imageModel || 'codex-image_gen')
   const [videoModel, chooseVideo] = field('videoModel', catalog?.defaults.videoModel || 'sprite')
+  const [omni, setOmni] = field('omni', { seconds: 4, resolution: '720p', pin: false })
   const [cycle, setCycle] = field('cycle', false)
   const [keyMode, setKey] = field('keyMode', 'auto')
   const [video, setVideo] = field('video', '')
@@ -153,6 +154,8 @@ export function Generate({ ctx, page, form }: { ctx: Context; page: string; form
   const count = tasks.length
   const calls = local ? 0 : tasks.filter((t) => t.kind !== 'effect' || fxMode !== 'fx').length
   const videoCalls = !clip && has('animation') && videoModel !== 'sprite' ? selected.length : 0
+  const useOmni = videoCalls > 0 && videoModel === omniModel
+  const omniSummary = omni.seconds + ' 秒 · ' + omni.resolution + (omni.pin ? ' · 原画固定尾帧' : '')
   const imageCalls = calls - videoCalls
   const unavailable = [...(imageCalls ? [imageModel] : []), ...(videoCalls ? [videoModel] : [])].find(
     (id) => !catalog?.models.find((m) => m.id === id)?.enabled,
@@ -183,6 +186,7 @@ export function Generate({ ctx, page, form }: { ctx: Context; page: string; form
     if (!clip && !particle && picture.issue) return picture.issue
     if (imageError) return imageError
     if (clip && !catalog.clip) return '本机缺少 FFmpeg，请安装后再处理视频。'
+    if (useOmni && omni.pin && omni.seconds > 10) return '固定尾帧时，请将视频时长改为 10 秒以内。'
     if (clip && !video) return '请上传 MP4、MOV、WebM 或 GIF。'
     if (has('animation') && !selected.length) return '请至少选择一个动作。'
     if (has('animation') && !clip && !reference && !options.profile && !has('character'))
@@ -282,6 +286,7 @@ export function Generate({ ctx, page, form }: { ctx: Context; page: string; form
             ? undefined
             : imageModel,
         videoModel: kind === 'animation' && mode !== 'video' ? videoModel : undefined,
+        omni: kind === 'animation' && useOmni ? omni : undefined,
         fps,
         color,
         intensity,
@@ -302,6 +307,7 @@ export function Generate({ ctx, page, form }: { ctx: Context; page: string; form
           paidModels.length +
           ' 次付费请求？\n' +
           summary +
+          (useOmni ? '\n每个动作 ' + omniSummary : '') +
           '\n提示词和参考图将发送给所选服务商，费用按其账单结算。',
       )
     )
@@ -748,11 +754,43 @@ export function Generate({ ctx, page, form }: { ctx: Context; page: string; form
               </select>
             </label>
           )}
+          {useOmni && (
+            <>
+              <div className="row wrap">
+                <label>
+                  视频时长
+                  <select value={omni.seconds} onChange={(e) => setOmni({ ...omni, seconds: +e.target.value })}>
+                    {Array.from({ length: 13 }, (_, i) => i + 3).map((n) => (
+                      <option key={n} value={n} disabled={omni.pin && n > 10}>{n} 秒</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  视频分辨率
+                  <select value={omni.resolution} onChange={(e) => setOmni({ ...omni, resolution: e.target.value })}>
+                    <option>720p</option>
+                    <option>1080p</option>
+                  </select>
+                </label>
+              </div>
+              <label className="row">
+                <input type="checkbox" checked={omni.pin}
+                  onChange={(e) => setOmni({ ...omni, pin: e.target.checked })} />
+                使用原画固定尾帧（最长 10 秒）
+              </label>
+              <small>按输出秒数计费，分辨率会影响费用。抽帧时自动裁掉补边，保留无声原片。</small>
+            </>
+          )}
         </div>
         <div className="stack">
           <div className="panel stack compact order-summary">
             <h2>生成确认</h2>
-            {!!videoCalls && (
+            {useOmni && (
+              <small>
+                每个动作 {omniSummary}，按 {Math.min(fps, Math.floor(64 / omni.seconds))} FPS 抽取最多 64 帧。
+              </small>
+            )}
+            {!!videoCalls && !useOmni && (
               <small>
                 每个动作生成一个 720p 视频，按模型支持的时长选用最接近 4 秒的选项。保留无声 MP4，并提取最多 64
                 帧。

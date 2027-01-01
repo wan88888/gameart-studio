@@ -130,9 +130,9 @@ def fx(spec, out):
     return [media.read((target / "frames" / f"{n}.png").read_bytes()) for n in clip["frames"]]
 
 
-def video(spec, folder):
+def video(spec, folder, crop=None):
     fps = spec["fps"]
-    media.decode_video(folder, fps, 512)
+    media.decode_video(folder, fps, 512, crop=crop)
 
     target = folder / "processed"
     run(

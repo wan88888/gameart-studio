@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { FileSpreadsheet } from 'lucide-react'
 import { api, dataURL, request, kinds, type Context } from './core'
-import type { Catalog } from './Production'
+import { omniModel, type Catalog } from './Production'
 type Row = {
   name: string
   kind: string
@@ -37,7 +37,7 @@ export function Spreadsheet({ ctx }: { ctx: Context }) {
   const paidModels = calls.filter((id) => id !== 'codex-image_gen')
   const unavailable = calls.some((id) => !catalog?.models.find((m) => m.id === id)?.enabled)
   const summary = Array.from(new Set(calls))
-    .map((id) => id + ' × ' + calls.filter((c) => c === id).length)
+    .map((id) => id + (id === omniModel ? '（每个动作 4 秒 · 720p）' : '') + ' × ' + calls.filter((c) => c === id).length)
     .join('，')
   async function read(file: File) {
     set([])

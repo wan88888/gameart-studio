@@ -36,8 +36,9 @@ def main():
     else:
         if data.get("uploadUrl") and provider == "xai":
             args.extend(["--upload-url", data["uploadUrl"]])
-        args.extend(["--duration", str(data["seconds"]), "--resolution", "720p"])
-        if entry["models"][model].get("fal", {}).get("last_required"):
+        options = data.get("omni") or {}
+        args.extend(["--duration", str(data["seconds"]), "--resolution", options.get("resolution", "720p")])
+        if options.get("pin") or entry["models"][model].get("fal", {}).get("last_required"):
             args.extend(["--last-frame", data["refs"][0]])
     if data["dry"]:
         args.append("--dry-run")

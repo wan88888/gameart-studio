@@ -1,6 +1,8 @@
 """A grid shared by the art guide, collision, navigation, engine exports and preview."""
 
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 
 import numpy as np
 from forge import MAP, run, write
@@ -189,15 +191,23 @@ def build(im, spec, out):
     plan.unlink()
     run(MAP, "map_bundle", "validate", "--bundle", bundle, "--report", board / "validation.json")
     run(MAP, "map_nav", "check", "--bundle", bundle, "--output-dir", board / "navigation")
-    run(MAP, "export_tiled", "export", "--bundle", bundle, "--output-dir", out / "tiled")
-    run(MAP, "export_godot", "--bundle", bundle, "--output-dir", out / "godot")
     # LDtk only takes one background; keep the other exports layered.
     flat = {**draft, "layers": [{"name": "base", "kind": "image", "image": "base/background.png"}]}
     ldtk = write(out / "ldtk-source.json", flat)
-    run(MAP, "export_ldtk", "--bundle", ldtk, "--output-dir", out / "ldtk")
-    if spec.get("split"):
-        chunks(cells, w, TILE, spec["split"], out, im)
-    run(MAP, "build_scene_preview", "--bundle", bundle, "--output-dir", out / "preview", "--verify")
+    # The validated bundles are read-only. Each exporter owns a separate directory.
+    # Carry the workflow trace into each thread and require every export before packaging.
+    exports = [
+        ("build_scene_preview", "--bundle", bundle, "--output-dir", out / "preview", "--verify"),
+        ("export_tiled", "export", "--bundle", bundle, "--output-dir", out / "tiled"),
+        ("export_godot", "--bundle", bundle, "--output-dir", out / "godot"),
+        ("export_ldtk", "--bundle", ldtk, "--output-dir", out / "ldtk"),
+    ]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        tasks = [pool.submit(copy_context().run, run, MAP, *args) for args in exports]
+        if spec.get("split"):
+            chunks(cells, w, TILE, spec["split"], out, im)
+        for task in tasks:
+            task.result()
     return im, 1, 1, 1
 
 

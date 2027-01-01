@@ -151,6 +151,12 @@ test('编辑底图并验证地图在浏览器里的路线', async ({ page }) => 
   expect(routes.ok).toBeTruthy()
   expect(routes.results.length).toBeGreaterThan(0)
   expect(routes.results.every((r) => r.ok)).toBeTruthy()
+  const report = await page.request.get(preview.url().replace('/api/preview/', '/api/workflow/'))
+  expect(report.ok()).toBeTruthy()
+  const tools = (await report.json()).steps.map((step: { tool: string }) => step.tool)
+  expect(tools).toEqual(expect.arrayContaining([
+    'export_tiled.py', 'export_godot.py', 'export_ldtk.py', 'build_scene_preview.py', 'validate_chunks.py',
+  ]))
 })
 
 test('批量生成提交同批角色、地图和多个动作', async ({ page }) => {
@@ -238,6 +244,54 @@ test('配置付费服务，切换视频模型并逐次确认', async ({ page }) 
   await page.getByRole('combobox', { name: '视频模型', exact: true }).selectOption('sprite')
   await page.getByText('保存设置', { exact: true }).click()
   await expect(page.getByRole('status')).toContainText('已保存')
+  page.once('dialog', (dialog) => dialog.accept())
+  await page.getByText('移除密钥', { exact: true }).click()
+  await expect(page.getByText('移除密钥', { exact: true })).toHaveCount(0)
+})
+
+test('Omni 仅按次选择，确认视频规格后才提交', async ({ page }) => {
+  const model = 'gemini/gemini-omni-1.2-flash'
+  await page.goto('/#models')
+  await page.getByRole('combobox', { name: '服务商', exact: true }).selectOption('gemini')
+  await page.getByLabel('API Key', { exact: true }).fill('offline-omni-fixture')
+  await page.getByText('保存 API 配置', { exact: true }).click()
+  await expect(page.getByText('移除密钥', { exact: true })).toBeVisible()
+  const defaults = page.getByRole('combobox', { name: '视频模型', exact: true })
+  await expect(defaults).toHaveValue('sprite')
+  await expect(defaults.locator('option[value="' + model + '"]')).toHaveCount(0)
+  await page.locator('nav').getByText('动画生成').click()
+  await page.getByRole('button', { name: '专业模式', exact: true }).click()
+  await page.locator('main input[type=file]').setInputFiles('src/v040/aria-master.png')
+  await expect(page.locator('.upload img')).toBeVisible()
+  await page.getByLabel('本次动作生成方式').selectOption(model)
+  await page.getByLabel('视频时长').selectOption('12')
+  await page.getByLabel('使用原画固定尾帧').check()
+  const submit = page.getByText('开始生成', { exact: true })
+  await expect(submit).toBeDisabled()
+  await page.getByLabel('视频时长').selectOption('6')
+  await page.getByLabel('视频分辨率').selectOption('1080p')
+  const sent: unknown[] = []
+  await page.route('**/api/generate', (route) => {
+    sent.push(route.request().postDataJSON())
+    return route.fulfill({ json: { ids: [] } })
+  })
+  let confirmation = ''
+  page.once('dialog', (dialog) => {
+    confirmation = dialog.message()
+    return dialog.dismiss()
+  })
+  await submit.click()
+  expect(confirmation).toContain('6 秒 · 1080p · 原画固定尾帧')
+  expect(sent).toHaveLength(0)
+  page.once('dialog', (dialog) => dialog.accept())
+  await submit.click()
+  await expect(page).toHaveURL(/#queue$/)
+  expect(sent[0]).toMatchObject({
+    paidModels: [model],
+    items: [{ videoModel: model, omni: { seconds: 6, resolution: '1080p', pin: true } }],
+  })
+  await page.goto('/#models')
+  await page.getByRole('combobox', { name: '服务商', exact: true }).selectOption('gemini')
   page.once('dialog', (dialog) => dialog.accept())
   await page.getByText('移除密钥', { exact: true }).click()
   await expect(page.getByText('移除密钥', { exact: true })).toHaveCount(0)
@@ -629,18 +683,30 @@ test('指定动画帧批注、修补、确认采用和交付', async ({ page }) 
 test('任务步骤和工坊参数复制，不自动提交', async ({ page }) => {
   await page.goto('/#atelier')
   await page.getByRole('button', { name: '旋转道具', exact: true }).click()
+  const name = '旋转道具参数复制-' + Date.now()
+  const submissions: string[] = []
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/generate' && request.method() === 'POST')
+      submissions.push(request.url())
+  })
+  await page.getByLabel('素材名称').fill(name)
   await page.getByLabel('模板主色').fill('#9933aa')
   await page.getByLabel('旋转角度数').selectOption('8')
   await page.getByRole('button', { name: '开始制作' }).click()
-  await expect(page.locator('.forge-order article').first()).toContainText('已完成', { timeout: 20000 })
+  // Earlier tests also created a turntable. Wait for this submission to finish.
+  const current = page.locator('.forge-order article').filter({ hasText: name })
+  await expect(current).toContainText('已完成', { timeout: 20000 })
+  await expect(page.locator('.forge-order article').first()).toContainText(name)
   await page.goto('/#queue')
-  const job = page.locator('.job').first()
+  const job = page.locator('.job').filter({ hasText: name })
+  await expect(page.locator('.job').first()).toContainText(name)
   await expect(job.locator('.phase-track .passed')).toHaveCount(5)
   await job.getByText(/步骤记录/).click()
   await expect(job).toContainText('发布资源与入库', { timeout: 20000 })
   await job.getByText('复制参数').click()
   await expect(page.getByLabel('模板主色')).toHaveValue('#9933aa')
   await expect(page.getByLabel('旋转角度数')).toHaveValue('8')
+  expect(submissions).toHaveLength(1)
 })
 
 test('本地粒子使用生产配方随参数实时更新', async ({ page }) => {
@@ -665,9 +731,13 @@ test('编辑逐帧时长，单次收尾及往返 GIF', async ({ page }) => {
   await page.getByLabel('播放模式').selectOption('pingpong')
   await page.getByText(/GIF 设置/).click()
   await page.getByLabel('像素倍率').selectOption('2')
+  await page.getByLabel('播放次数').fill('3')
   const gif = page.waitForEvent('download')
   await page.getByText('导出 GIF').click()
-  expect((await gif).suggestedFilename()).toMatch(/\.gif$/)
+  const result = await gif
+  expect(result.suggestedFilename()).toMatch(/\.gif$/)
+  const data = await (await import('node:fs/promises')).readFile(await result.path())
+  expect(data.includes(Buffer.from('NETSCAPE2.0\x03\x01\x02\x00\x00', 'latin1'))).toBe(true)
   await page.reload()
   await expect(page.getByLabel('播放模式')).toHaveValue('pingpong')
   await page.getByText(/逐帧时长/).click()

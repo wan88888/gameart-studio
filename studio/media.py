@@ -133,8 +133,16 @@ def process(im, spec):
     )
 
 
-def decode_video(folder, fps, side):
+def decode_video(folder, fps, side, crop=None):
     """Restrict the untrusted upload before handing a bounded lossless stream to Forge."""
+    filters = [f"fps={fps}"]
+    if crop:
+        # Only use numeric fractions from the Forge receipt, never raw filter expressions.
+        x, y, w, h = (float(crop[k]) for k in ("x", "y", "width", "height"))
+        if not (0 <= x < x + w <= 1.000001 and 0 <= y < y + h <= 1.000001):
+            raise ValueError("视频裁切范围无效")
+        filters.append(f"crop=iw*{w:.6f}:ih*{h:.6f}:iw*{x:.6f}:ih*{y:.6f}")
+    filters.append(f"scale={side}:{side}:force_original_aspect_ratio=decrease")
     try:
         subprocess.run(
             [
@@ -150,7 +158,7 @@ def decode_video(folder, fps, side):
                 str(folder / "input"),
                 "-an",
                 "-vf",
-                f"fps={fps},scale={side}:{side}:force_original_aspect_ratio=decrease",
+                ",".join(filters),
                 "-frames:v",
                 "64",
                 "-c:v",
@@ -391,9 +399,11 @@ def generate_video(spec, folder):
     path, receipt = checkpoints.obtain(
         folder,
         spec["videoModel"],
-        spec["seconds"],
+        spec.get("omni", spec["seconds"]),
         refs,
-        lambda: providers.route(folder, spec["videoModel"], refs, seconds=spec["seconds"]),
+        lambda: providers.route(
+            folder, spec["videoModel"], refs, seconds=spec["seconds"], omni=spec.get("omni")
+        ),
         video=True,
     )
     target = folder / "deliver"
@@ -430,3 +440,4 @@ def generate_video(spec, folder):
     except (OSError, subprocess.SubprocessError) as e:
         raise ValueError("已收到视频，封装失败。请先检查本地任务和账单") from e
     (folder / "input").hardlink_to(clip)
+    return receipt.get("crop")

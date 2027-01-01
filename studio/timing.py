@@ -6,7 +6,6 @@ from itertools import pairwise
 from pathlib import Path
 
 import forge
-import numpy as np
 from PIL import Image
 
 
@@ -62,23 +61,15 @@ def gif(frames, track, settings):
     bg = settings.get("gifBackground")
     if bg and not isinstance(bg, str):
         raise ValueError("请使用十六进制背景色")
-    # GIF stores centiseconds. Round cumulative boundaries to avoid accumulating drift.
-    edges = np.rint(np.cumsum([0] + [track["durationsMs"][i] for i in order]) / 10).astype(int)
-    delays = (10 * np.maximum(1, np.diff(edges))).tolist()
     stream = io.BytesIO()
     preview_gif.save_preview_gif(
         preview_gif.scale_nearest([frames[i] for i in order], scale),
         stream,
-        delays,
-        loop=max(0, plays - 1),
+        [track["durationsMs"][i] for i in order],
+        loop=plays,
         background=preview_gif.parse_hex(bg) if bg else None,
     )
-    data = stream.getvalue()
-    # Pillow's loop=0 means forever. One play requires no repeat extension.
-    if plays == 1:
-        extension = b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00"
-        data = data.replace(extension, b"", 1)
-    return data
+    return stream.getvalue()
 
 
 def measure(frames, track):
